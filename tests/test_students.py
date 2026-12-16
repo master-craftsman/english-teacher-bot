@@ -62,3 +62,44 @@ def test_payment_info_text():
     text = texts.payment_info(6000, date(2026, 7, 27))
     assert "Стоимость: 6000 ₽" in text
     assert "Дата следующей оплаты: 27.07.2026" in text
+
+
+def test_plural():
+    assert [texts.plural(n, "час", "часа", "часов") for n in (1, 2, 5, 11, 21, 24, 48)] == [
+        "час",
+        "часа",
+        "часов",
+        "часов",
+        "час",
+        "часа",
+        "часов",
+    ]
+    assert "за 24 часа до следующего занятия" in texts.REMINDER
+
+
+def test_port_from_panel_server_port(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("APP_PORT", raising=False)
+    monkeypatch.setenv("SERVER_PORT", "25565")
+    assert Settings(_env_file=None).app_port == 25565
+    monkeypatch.setenv("APP_PORT", "9000")
+    assert Settings(_env_file=None).app_port == 9000
+
+
+def test_default_database_is_sqlite(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("DATABASE_URL")
+    assert Settings(_env_file=None).database_url.startswith("sqlite+aiosqlite")
+
+
+def test_settings_require_secrets(monkeypatch):
+    import pytest
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    monkeypatch.delenv("ADMIN_PASSWORD")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

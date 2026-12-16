@@ -4,7 +4,13 @@ from fastapi import FastAPI
 from sqladmin import Admin
 
 from app.admin.auth import AdminAuth
-from app.admin.views import BroadcastAdmin, BroadcastView, PaymentAdmin, StudentAdmin
+from app.admin.views import (
+    BackupView,
+    BroadcastAdmin,
+    BroadcastView,
+    PaymentAdmin,
+    StudentAdmin,
+)
 from app.config import settings
 from app.db import engine
 
@@ -19,6 +25,6 @@ def setup_admin(app: FastAPI) -> Admin:
         authentication_backend=AdminAuth(secret_key=settings.secret_key),
         templates_dir=str(TEMPLATES_DIR),
     )
-    for view in (StudentAdmin, PaymentAdmin, BroadcastAdmin, BroadcastView):
+    for view in (StudentAdmin, PaymentAdmin, BroadcastAdmin, BroadcastView, BackupView):
         admin.add_view(view)
     return admin

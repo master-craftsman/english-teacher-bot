@@ -3,7 +3,9 @@
 Telegram-бот для учителя английского: регистрация учеников, напоминания об оплате абонемента,
 отметка «Оплачено» и админ-кабинет для учителя.
 
-**Стек:** FastAPI · SQLAlchemy 2 (async) · Alembic · PostgreSQL · aiogram 3 · SQLAdmin
+**Стек:** FastAPI · SQLAlchemy 2 (async) · Alembic · aiogram 3 · SQLAdmin · SQLite / MySQL / PostgreSQL
+
+🚀 **Хостинг на Wispbyte (бесплатный тариф): [DEPLOY_WISPBYTE.md](DEPLOY_WISPBYTE.md)**
 
 ## Как это выглядит для ученика
 
@@ -25,29 +27,52 @@ Telegram-бот для учителя английского: регистрац
   действия: подтвердить, напомнить об оплате, заблокировать;
 - **Оплаты** — что ученики отметили как оплаченное; действия: подтвердить / отклонить;
 - **Написать всем** — рассылка своего текста или напоминания об оплате всем активным ученикам;
-- **История рассылок**.
+- **История рассылок**;
+- **Резервная копия** — скачать файл базы (для SQLite).
 
 ## Запуск локально
 
 ```bash
-cp .env.example .env          # впишите BOT_TOKEN, TEACHER_IDS, ADMIN_PASSWORD
-docker compose up -d db       # только Postgres
+cp .env.example .env          # заполните BOT_TOKEN, TEACHER_IDS, ADMIN_PASSWORD, SECRET_KEY
 uv sync
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
+uv run python main.py         # миграции применятся сами, база — data/bot.db (SQLite)
 ```
 
 Бот работает в режиме polling (`BOT_MODE=polling`), админка — http://localhost:8000/admin.
 
 Свой Telegram ID можно узнать у [@userinfobot](https://t.me/userinfobot).
 
-## Прод (webhook)
+## Настройки
+
+Всё настраивается переменными окружения — полный список с комментариями в [`.env.example`](.env.example).
+Обязательные (без значений по умолчанию): `BOT_TOKEN`, `ADMIN_PASSWORD`, `SECRET_KEY`,
+а при `BOT_MODE=webhook` ещё и `WEBHOOK_SECRET`.
+
+| Переменная | По умолчанию | Что делает |
+|---|---|---|
+| `DEFAULT_PRICE` | `6000` | цена абонемента для новых учеников, ₽ |
+| `PAYMENT_PERIOD_DAYS` | `28` | на сколько дней сдвигается дата оплаты после подтверждения |
+| `PAYMENT_DEADLINE_HOURS` | `24` | «за N часов до занятия» в напоминании |
+| `BROADCAST_DELAY_SECONDS` | `0.05` | пауза между сообщениями рассылки |
+| `TEACHER_IDS` | `[]` | Telegram ID учителей для уведомлений |
+| `DATABASE_URL` | `sqlite+aiosqlite:///data/bot.db` | SQLite, MySQL (`mysql+aiomysql://…`) или PostgreSQL (`postgresql+asyncpg://…`) |
+| `SCHOOL_TITLE` | `English Teacher` | название в админке |
+| `APP_HOST` / `APP_PORT` / `LOG_LEVEL` | `0.0.0.0` / `8000` / `INFO` | HTTP-сервер; если `APP_PORT` не задан — берётся `SERVER_PORT` панели хостинга |
+| `RUN_MIGRATIONS` | `true` | применять миграции при старте |
+| `WEBHOOK_PATH` | `/webhook` | путь вебхука |
+
+## Свой VPS с Docker (Postgres + webhook)
 
 ```env
 BOT_MODE=webhook
 WEBHOOK_BASE_URL=https://your-domain.com
 WEBHOOK_SECRET=<случайная строка>
+POSTGRES_USER=bot
+POSTGRES_PASSWORD=<пароль>
+POSTGRES_DB=bot
 ```
+
+`DATABASE_URL` для контейнера compose соберёт сам из `POSTGRES_*`.
 
 ```bash
 docker compose up -d --build
@@ -60,6 +85,7 @@ docker compose up -d --build
 
 ```
 app/
+  __main__.py        запуск: миграции + uvicorn (python main.py / python -m app)
   main.py            FastAPI: lifespan (polling/webhook), /webhook, /health
   config.py          настройки из .env
   db.py, models.py   SQLAlchemy: Student, Payment, Broadcast
@@ -72,6 +98,9 @@ app/
   templates/         страница рассылки
 migrations/          Alembic
 tests/               pytest
+main.py              точка входа для хостингов (Wispbyte)
+requirements.txt     зависимости для pip (генерируется из uv.lock)
+scripts/             сборка архива для Wispbyte
 ```
 
 ## Разработка
@@ -80,6 +109,7 @@ tests/               pytest
 uv run pytest
 uv run ruff check . && uv run ruff format .
 uv run alembic revision --autogenerate -m "..."   # после изменения моделей
+uv export --no-dev --no-hashes --no-emit-project -o requirements.txt   # после изменения зависимостей
 ```
 
 ## Идеи на потом

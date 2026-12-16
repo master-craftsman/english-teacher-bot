@@ -58,5 +58,5 @@ async def broadcast(bot: Bot, students: list[Student], text: str) -> tuple[int, 
             sent += 1
         else:
             failed += 1
-        await asyncio.sleep(0.05)  # лимит Telegram ~30 сообщений/сек
+        await asyncio.sleep(settings.broadcast_delay_seconds)  # лимит Telegram ~30 сообщений/сек
     return sent, failed

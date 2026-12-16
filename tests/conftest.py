@@ -1,6 +1,12 @@
 import os
 
-os.environ.setdefault("BOT_TOKEN", "123456:TEST")
+os.environ.update(
+    BOT_TOKEN="123456:TEST",
+    ADMIN_PASSWORD="test",
+    SECRET_KEY="test",
+    DEFAULT_PRICE="6000",
+    PAYMENT_DEADLINE_HOURS="24",
+)
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["PAYMENT_PERIOD_DAYS"] = "28"
 

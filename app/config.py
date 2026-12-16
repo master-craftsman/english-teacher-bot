@@ -1,26 +1,58 @@
+"""Все настройки читаются из переменных окружения (или файла .env).
+
+Секреты обязательны и не имеют значений по умолчанию — приложение не запустится без них.
+Полный список с описанием — в .env.example.
+"""
+
 from typing import Literal
 
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # --- Telegram ---
     bot_token: str
     bot_mode: Literal["polling", "webhook"] = "polling"
     webhook_base_url: str | None = None
-    webhook_secret: str = "change-me"
+    webhook_path: str = "/webhook"
+    webhook_secret: str | None = None
     teacher_ids: list[int] = []
 
-    database_url: str = "postgresql+asyncpg://bot:bot@localhost:5432/bot"
+    # --- База данных ---
+    # SQLite:     sqlite+aiosqlite:///data/bot.db   (файл на диске, ничего настраивать не нужно)
+    # MySQL:      mysql+aiomysql://user:pass@host:3306/dbname   (например, БД из панели Wispbyte)
+    # PostgreSQL: postgresql+asyncpg://user:pass@host:5432/dbname
+    database_url: str = "sqlite+aiosqlite:///data/bot.db"
 
+    # --- HTTP-сервер ---
+    app_host: str = "0.0.0.0"
+    # На Pterodactyl-хостингах (Wispbyte) порт выдаёт панель в SERVER_PORT — подхватываем его
+    app_port: int = Field(8000, validation_alias=AliasChoices("APP_PORT", "SERVER_PORT", "PORT"))
+    log_level: str = "INFO"
+    run_migrations: bool = True  # применять миграции Alembic при старте
+
+    # --- Админ-кабинет ---
     admin_username: str = "admin"
-    admin_password: str = "admin"
-    secret_key: str = "change-me"
+    admin_password: str
+    secret_key: str
     school_title: str = "English Teacher"
 
+    # --- Оплата и рассылки ---
     default_price: int = 6000
     payment_period_days: int = 28
+    payment_deadline_hours: int = 24
+    broadcast_delay_seconds: float = 0.05
+
+    @model_validator(mode="after")
+    def _finalize(self) -> "Settings":
+        if self.bot_mode == "webhook" and not self.webhook_secret:
+            raise ValueError("Для BOT_MODE=webhook обязателен WEBHOOK_SECRET")
+        if not self.webhook_path.startswith("/"):
+            self.webhook_path = "/" + self.webhook_path
+        return self
 
 
 settings = Settings()

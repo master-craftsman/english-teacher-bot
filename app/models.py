@@ -1,9 +1,11 @@
 import enum
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, Enum, ForeignKey, Integer, String, Text, func
+from sqlalchemy import BigInteger, Date, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.config import settings
 from app.db import Base
 
 
@@ -33,10 +35,12 @@ class Student(Base):
     status: Mapped[StudentStatus] = mapped_column(
         _enum(StudentStatus), default=StudentStatus.pending, index=True
     )
-    price: Mapped[int] = mapped_column(Integer, default=6000)
+    price: Mapped[int] = mapped_column(Integer, default=lambda: settings.default_price)
     next_payment_date: Mapped[date | None] = mapped_column(Date)
     note: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("CURRENT_TIMESTAMP")
+    )
 
     payments: Mapped[list["Payment"]] = relationship(
         back_populates="student", cascade="all, delete-orphan", passive_deletes=True
@@ -58,7 +62,9 @@ class Payment(Base):
         _enum(PaymentStatus), default=PaymentStatus.pending, index=True
     )
     paid_until: Mapped[date | None] = mapped_column(Date)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("CURRENT_TIMESTAMP")
+    )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     student: Mapped[Student] = relationship(back_populates="payments", lazy="joined")
@@ -74,4 +80,6 @@ class Broadcast(Base):
     text: Mapped[str] = mapped_column(Text)
     sent_count: Mapped[int] = mapped_column(Integer, default=0)
     failed_count: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa_text("CURRENT_TIMESTAMP")
+    )

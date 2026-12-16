@@ -10,10 +10,8 @@ from app.admin import setup_admin
 from app.bot.loader import bot, dp
 from app.config import settings
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=settings.log_level.upper())
 log = logging.getLogger(__name__)
-
-WEBHOOK_PATH = "/webhook"
 
 
 @asynccontextmanager
@@ -21,7 +19,7 @@ async def lifespan(_: FastAPI):
     polling_task: asyncio.Task | None = None
     if settings.bot_mode == "webhook":
         if settings.webhook_base_url:
-            url = settings.webhook_base_url.rstrip("/") + WEBHOOK_PATH
+            url = settings.webhook_base_url.rstrip("/") + settings.webhook_path
             await bot.set_webhook(url, secret_token=settings.webhook_secret)
             log.info("Webhook установлен: %s", url)
         else:
@@ -46,7 +44,7 @@ app = FastAPI(title=settings.school_title, lifespan=lifespan)
 setup_admin(app)
 
 
-@app.post(WEBHOOK_PATH, include_in_schema=False)
+@app.post(settings.webhook_path, include_in_schema=False)
 async def telegram_webhook(
     request: Request,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),

@@ -2,6 +2,21 @@
 
 from datetime import date
 
+from app.config import settings
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """plural(24, "час", "часа", "часов") -> "часа"."""
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+_DEADLINE = settings.payment_deadline_hours
+_DEADLINE_TEXT = f"{_DEADLINE} {plural(_DEADLINE, 'час', 'часа', 'часов')}"
+
 MY_PAYMENT_BUTTON = "💳 Моя оплата"
 PAID_BUTTON = "✅ Оплачено"
 INPUT_PLACEHOLDER = "Выберите действие"
@@ -28,7 +43,8 @@ APPROVED = (
 REMINDER = (
     "<b>Hey there!</b>\n\n"
     "У вас прошёл последний урок по абонементу.\n\n"
-    "Пожалуйста, внесите оплату не позднее чем за 24 часа до следующего занятия ❤️\n\n"
+    f"Пожалуйста, внесите оплату не позднее чем за {_DEADLINE_TEXT} "
+    "до следующего занятия ❤️\n\n"
     "Ссылка на оплату закреплена в чате. По возможности выбирайте оплату <b>через СБП</b>.\n\n"
     "После оплаты отправьте чек или скриншот в личные сообщения преподавателю "
     f"и нажмите кнопку «<b>{PAID_BUTTON}</b>» в боте."

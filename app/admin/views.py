@@ -1,10 +1,19 @@
+import asyncio
+import os
+import sqlite3
+import tempfile
+from datetime import datetime
+
 from sqladmin import BaseView, ModelView, action, expose
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
+from starlette.background import BackgroundTask
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import FileResponse, PlainTextResponse, RedirectResponse
 
 from app import texts
 from app.bot.loader import bot
+from app.config import settings
 from app.db import SessionLocal
 from app.models import Broadcast, Payment, Student, StudentStatus
 from app.services import notify
@@ -236,3 +245,33 @@ class BroadcastView(BaseView):
                 context["result"] = {"sent": sent, "failed": failed}
 
         return await self.templates.TemplateResponse(request, "broadcast.html", context)
+
+
+def _sqlite_backup(src: str, dst: str) -> None:
+    """Консистентная копия SQLite «на ходу» (бот может писать в базу в этот момент)."""
+    with sqlite3.connect(src) as source, sqlite3.connect(dst) as target:
+        source.backup(target)
+
+
+class BackupView(BaseView):
+    name = "Резервная копия"
+    icon = "fa-solid fa-download"
+
+    @expose("/backup", methods=["GET"])
+    async def backup(self, request: Request):
+        url = make_url(settings.database_url)
+        if url.get_backend_name() != "sqlite" or not url.database:
+            return PlainTextResponse(
+                "Скачивание копии доступно только для SQLite. "
+                "Для MySQL/PostgreSQL используйте резервное копирование самой СУБД.",
+                status_code=400,
+            )
+        fd, tmp = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        await asyncio.to_thread(_sqlite_backup, url.database, tmp)
+        return FileResponse(
+            tmp,
+            filename=f"bot-backup-{datetime.now():%Y-%m-%d_%H-%M}.db",
+            media_type="application/octet-stream",
+            background=BackgroundTask(os.remove, tmp),
+        )
