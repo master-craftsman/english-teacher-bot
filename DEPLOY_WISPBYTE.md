@@ -8,31 +8,38 @@
 | Нет баз данных на Free | **SQLite** — файл `data/bot.db` на диске сервера (по умолчанию, настраивать ничего не нужно) |
 | Нет HTTPS/домена | Бот работает в режиме **polling** — входящий HTTPS не нужен |
 | Один порт | Админка и бот — один процесс; порт берётся из `SERVER_PORT`, который выдаёт панель |
-| Своего Docker нет | Панель запускает `main.py` и ставит `requirements.txt`; миграции применяются при старте |
-| 512 МБ RAM | Один процесс без воркеров; в простое ~30–100 МБ |
+| Своего Docker нет | `start.sh`: uv ставит зависимости по `uv.lock`, затем `main.py`; миграции применяются при старте |
+| 512 МБ RAM, 1 ГБ диска | Один процесс без воркеров; на диске ~170 МБ (`.venv` + uv, кэш uv отключён) |
 
-Панель сервера при каждом старте сама выполняет:
+Зависимости ставятся через **uv** строго по `uv.lock` — скриптом `start.sh`, который панель
+запускает при каждом старте:
 
-```
-pip install -U --prefix .local -r requirements.txt
-/usr/local/bin/python /home/container/main.py
-```
-
-То есть зависимости ставятся автоматически, достаточно чтобы `main.py` и `requirements.txt`
-лежали в корне сервера (`/home/container`).
+1. `git pull`, если код из Git и включён Auto Update;
+2. ставит uv (один раз, через pip в `.local/`);
+3. `uv sync --frozen` — создаёт/обновляет `.venv` (при перезапуске без изменений — 1–2 секунды);
+4. `python main.py` — миграции, админка и бот.
 
 ## 1. Startup
 
-Вкладка **Startup** — почти всё уже как надо:
+Вкладка **Startup**:
+
+**Startup command** → **Edit** → замените всё на:
+
+```bash
+bash start.sh
+```
 
 | Поле | Значение |
 |---|---|
 | Docker image | **Python 3.11** (`ghcr.io/parkervcp/yolks:python_3.11`) или новее |
-| Packages | оставить пустым — всё есть в `requirements.txt` |
+| Packages | оставить пустым |
 | App py file (`PY_FILE`) | `main.py` |
-| Requirements file (`REQUIREMENTS_FILE`) | `requirements.txt` |
+| Requirements file (`REQUIREMENTS_FILE`) | не используется (можно оставить `requirements.txt`) |
 | User Uploaded Files | `1`, если заливаете файлы архивом (способ А); `0` — если через Git (способ Б) |
-| Остальные Git-поля | только для способа Б |
+| Auto Update | для способа Б — включить, `start.sh` сам сделает `git pull` |
+
+> Если команду запуска поменять нельзя — стандартная тоже сработает: она поставит пакеты
+> обычным pip из `requirements.txt` и запустит `main.py`. Просто без uv.
 
 ## 2. Залить код
 
@@ -47,7 +54,7 @@ pip install -U --prefix .local -r requirements.txt
    **в корне**, а не во вложенной папке.
 3. Архив можно удалить.
 
-Обновление: Stop → залить новый архив и распаковать поверх → Start.
+Обновление: Stop → залить новый архив и распаковать поверх → Start. Новые зависимости uv поставит сам.
 
 ### Способ Б — из GitHub с автообновлением
 
@@ -62,7 +69,7 @@ pip install -U --prefix .local -r requirements.txt
    - Git Username (`USERNAME`) — ваш логин GitHub
    - Git Access Token (`ACCESS_TOKEN`) — токен из п.2
    - User Uploaded Files — `0`
-   - Auto Update — включить (при каждом старте делается `git pull`)
+   - Auto Update — включить (`start.sh` при каждом старте делает `git pull`)
 4. Код клонируется при **установке** сервера: Settings → **Reinstall Server**
    (на пустом сервере). Перед переустановкой уже работающего сервера скачайте `data/bot.db`.
 
@@ -98,9 +105,12 @@ PAYMENT_DEADLINE_HOURS=24
 
 ## 4. Запуск
 
-**Console → Start**. Первый старт — 1–3 минуты (pip ставит зависимости), дальше быстрее. В логе:
+**Console → Start**. Первый старт — около минуты (uv ставит зависимости), дальше — секунды. В логе:
 
 ```
+==> Устанавливаю uv 0.11.25
+==> uv sync
+==> Запуск
 Running upgrade  -> 0001, initial: students, payments, broadcasts
 Бот запущен в режиме polling
 Uvicorn running on http://0.0.0.0:<порт>
@@ -141,13 +151,14 @@ http://<IP>:<порт>/admin
 
 | Симптом | Что проверить |
 |---|---|
-| `ModuleNotFoundError` | `requirements.txt` не в корне сервера или Requirements file ≠ `requirements.txt`; посмотрите в консоли вывод pip при старте |
+| `ModuleNotFoundError` | Startup command не `bash start.sh`, или упал `uv sync` — смотрите вывод после `==> uv sync`. Сбросить окружение: удалить папку `.venv` и перезапустить |
+| `start.sh: No such file` | Файлы распаковались во вложенную папку — перенесите в корень |
+| `uv.lock … needs to be updated` | Меняли зависимости без `uv lock` — выполните локально `uv lock` и залейте `uv.lock` |
 | `ValidationError … bot_token / admin_password / secret_key` | Не создан `/.env` во вкладке Environment или не заполнены обязательные переменные |
 | `TelegramUnauthorizedError` | Неверный `BOT_TOKEN` |
 | `TelegramConflictError` | Этот же бот запущен где-то ещё (например, локально) — остановите вторую копию |
 | Админка не открывается | Порт в адресе должен совпадать с вкладкой Ports; в логе — `Uvicorn running on …:<тот же порт>` |
 | `SyntaxError` / `ImportError: cannot import name 'UTC'` | Docker image ниже Python 3.11 — смените в Startup |
-| `main.py: No such file` | Файлы распаковались во вложенную папку — перенесите в корень |
 
 ## Когда вырастете из Free
 

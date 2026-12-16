@@ -1,0 +1,42 @@
+# Пуш в main → линтер и тесты → если всё зелёное, коммит попадает в ветку production.
+# Сервер на Wispbyte следит за веткой production (BRANCH=production) и сам обновляется
+# в течение ~минуты. Сломанный код до сервера не доходит.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+      - name: requirements.txt актуален относительно uv.lock
+        run: |
+          uv export --no-dev --no-hashes --no-emit-project --format requirements-txt -q -o requirements.txt
+          git diff --exit-code requirements.txt
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Обновить ветку production
+        run: git push --force origin HEAD:refs/heads/production

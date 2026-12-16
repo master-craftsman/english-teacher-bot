@@ -98,8 +98,9 @@ app/
   templates/         страница рассылки
 migrations/          Alembic
 tests/               pytest
-main.py              точка входа для хостингов (Wispbyte)
-requirements.txt     зависимости для pip (генерируется из uv.lock)
+main.py              точка входа (миграции + сервер + бот)
+start.sh             запуск на сервере без Docker: uv sync --frozen → main.py
+requirements.txt     запасной вариант для pip (генерируется из uv.lock)
 scripts/             сборка архива для Wispbyte
 ```
 
