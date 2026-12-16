@@ -205,5 +205,6 @@ User Uploaded Files = `1`. Автообновления в этом режиме
 
 - **Premium с Databases (MySQL):** создайте базу в панели и поменяйте строку в `.env`:
   `DATABASE_URL=mysql+aiomysql://USER:PASSWORD@HOST:3306/DBNAME`
+  (драйвер MySQL `start.sh` доустановит сам при следующем старте)
   (данные из SQLite автоматически не переносятся).
 - **Свой домен с HTTPS:** можно перейти на `BOT_MODE=webhook` (см. README).
