@@ -51,7 +51,10 @@ def sent_to(bot: Bot, chat_id: int) -> list[TelegramMethod]:
 
 
 def texts_to(bot: Bot, chat_id: int) -> list[str]:
-    return [getattr(r, "text", None) or "" for r in sent_to(bot, chat_id)]
+    """Тексты и подписи (у копии чека текст — в caption) всего, что ушло в чат."""
+    return [
+        getattr(r, "text", None) or getattr(r, "caption", None) or "" for r in sent_to(bot, chat_id)
+    ]
 
 
 def _user(uid: int, name: str) -> dict:
@@ -71,13 +74,29 @@ def _message(uid: int, name: str, text: str) -> dict:
     return msg
 
 
+def photo_update(bot: Bot, uid: int, caption: str | None = None, name: str = "User") -> Update:
+    msg = _message(uid, name, "")
+    del msg["text"]
+    msg["photo"] = [{"file_id": "f", "file_unique_id": "u", "width": 10, "height": 10}]
+    if caption:
+        msg["caption"] = caption
+    return Update.model_validate({"update_id": next(_ids), "message": msg}, context={"bot": bot})
+
+
 def message_update(bot: Bot, uid: int, text: str, name: str = "User") -> Update:
     return Update.model_validate(
         {"update_id": next(_ids), "message": _message(uid, name, text)}, context={"bot": bot}
     )
 
 
-def callback_update(bot: Bot, uid: int, data: str, name: str = "User") -> Update:
+def callback_update(
+    bot: Bot, uid: int, data: str, name: str = "User", photo: bool = False
+) -> Update:
+    message = {**_message(uid, name, "старое сообщение"), "from": _user(42, "Bot")}
+    if photo:  # кнопка под копией чека: у сообщения подпись вместо текста
+        del message["text"]
+        message["photo"] = [{"file_id": "f", "file_unique_id": "u", "width": 10, "height": 10}]
+        message["caption"] = "чек"
     return Update.model_validate(
         {
             "update_id": next(_ids),
@@ -86,7 +105,7 @@ def callback_update(bot: Bot, uid: int, data: str, name: str = "User") -> Update
                 "from": _user(uid, name),
                 "chat_instance": "x",
                 "data": data,
-                "message": {**_message(uid, name, "старое сообщение"), "from": _user(42, "Bot")},
+                "message": message,
             },
         },
         context={"bot": bot},

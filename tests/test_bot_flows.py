@@ -20,7 +20,14 @@ from app.bot.keyboards import (
 from app.bot.loader import dp
 from app.models import Broadcast, Payment, PaymentStatus, Student, StudentStatus
 from tests.conftest import TEACHER_ID
-from tests.tg import callback_update, make_bot, message_update, sent_to, texts_to
+from tests.tg import (
+    callback_update,
+    make_bot,
+    message_update,
+    photo_update,
+    sent_to,
+    texts_to,
+)
 
 STUDENT = 500
 STRANGER = 777
@@ -67,12 +74,20 @@ async def test_full_student_and_teacher_flow(bot, session):
     await feed(bot, message_update(bot, TEACHER_ID, "30.11.2026", "Teacher"))
     assert (await get_student(session)).next_payment_date == date(2026, 11, 30)
 
-    # 5. ученик смотрит оплату и жмёт «Оплачено» дважды → одна запись, учителю одно уведомление
+    # 5. ученик смотрит оплату (сумма и занятия), жмёт «Оплачено» дважды и присылает чек
     await feed(bot, message_update(bot, STUDENT, texts.MY_PAYMENT_BUTTON, "Anna"))
+    assert "Стоимость: 6000 ₽ за 8 занятий" in texts_to(bot, STUDENT)[-1]
     assert "Дата следующей оплаты: 30.11.2026" in texts_to(bot, STUDENT)[-1]
     for _ in range(2):
         await feed(bot, callback_update(bot, STUDENT, "paid", "Anna"))
-    assert sum("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID)) == 1
+    assert texts.ASK_RECEIPT in texts_to(bot, STUDENT)
+    assert not any("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID))  # ждём чек
+    await feed(bot, photo_update(bot, STUDENT, "перевод по СБП", "Anna"))
+    assert texts.PAYMENT_REPORTED_WITH_RECEIPT in texts_to(bot, STUDENT)
+    receipts = [r for r in sent_to(bot, TEACHER_ID) if isinstance(r, CopyMessage)]
+    assert len(receipts) == 1
+    assert receipts[0].from_chat_id == STUDENT and receipts[0].reply_markup is not None
+    assert "Чек прикреплён" in receipts[0].caption and "перевод по СБП" in receipts[0].caption
 
     # 6. учитель подтверждает «как обычно» → бот спрашивает дату → +4 недели от прежней
     from sqlalchemy import select
@@ -204,7 +219,8 @@ async def test_review_job_and_teacher_sends_reminder(bot, session, monkeypatch):
 
     student = await get_student(session)
     await feed(bot, callback_update(bot, TEACHER_ID, Review(action="send", id=student.id).pack()))
-    assert texts.REMINDER in texts_to(bot, STUDENT)
+    reminder = texts_to(bot, STUDENT)[-1]
+    assert "Hey there!" in reminder and "К оплате: <b>6000 ₽ за 8 занятий</b>" in reminder
     assert (await get_student(session)).reminded_at is not None
 
 
@@ -257,7 +273,7 @@ async def test_parallel_paid_taps_create_one_payment(bot, session):
     taps = [callback_update(bot, STUDENT, "paid", "Anna") for _ in range(4)]
     await asyncio.gather(*(feed(bot, u) for u in taps))
     assert await session.scalar(select(func.count()).select_from(Payment)) == 1
-    assert sum("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID)) == 1
+    assert sum(t == texts.ASK_RECEIPT for t in texts_to(bot, STUDENT)) == 4
 
 
 async def test_review_not_marked_when_teacher_unreachable(bot, session, monkeypatch):
@@ -274,3 +290,81 @@ async def test_review_not_marked_when_teacher_unreachable(bot, session, monkeypa
     assert await review.run_review(bot, date(2026, 12, 17)) == 0
     monkeypatch.undo()
     assert await review.run_review(bot, date(2026, 12, 17)) == 1  # на следующей попытке дойдёт
+
+
+async def _active(session, **kw) -> Student:
+    s = Student(tg_id=STUDENT, full_name="Anna", status=StudentStatus.active, price=6000,
+                lessons_per_package=8, currency="RUB", **kw)  # fmt: skip
+    session.add(s)
+    await session.commit()
+    return s
+
+
+async def test_paid_without_receipt_notifies_teacher(bot, session):
+    await _active(session)
+    await feed(bot, callback_update(bot, STUDENT, "paid", "Anna"))
+    await feed(bot, message_update(bot, STUDENT, "оплатила", "Anna"))  # текст вместо чека
+    assert texts.RECEIPT_EXPECTED in texts_to(bot, STUDENT)
+    await feed(bot, callback_update(bot, STUDENT, "paid_noreceipt", "Anna"))
+    assert texts.PAYMENT_REPORTED in texts_to(bot, STUDENT)
+    teacher = [t for t in texts_to(bot, TEACHER_ID) if "отметил(а) оплату" in t]
+    assert len(teacher) == 1 and "Без чека" in teacher[0]
+
+
+async def test_receipt_without_pressing_paid(bot, session):
+    from sqlalchemy import select
+
+    await _active(session)
+    await feed(bot, photo_update(bot, STUDENT, name="Anna"))
+    payment = await session.scalar(select(Payment))
+    assert payment.status == PaymentStatus.pending and payment.receipt_message_id
+    assert any(isinstance(r, CopyMessage) for r in sent_to(bot, TEACHER_ID))
+
+
+async def test_pending_student_photo_is_ignored(bot, session):
+    await feed(bot, message_update(bot, STUDENT, "/start", "Anna"))
+    await feed(bot, photo_update(bot, STUDENT, name="Anna"))
+    assert not any(isinstance(r, CopyMessage) for r in bot.session.requests)
+
+
+async def test_reject_notifies_student_and_buttons_work_under_receipt(bot, session):
+    from sqlalchemy import select
+
+    await _active(session)
+    await feed(bot, photo_update(bot, STUDENT, name="Anna"))
+    pid = (await session.scalar(select(Payment))).id
+
+    reject = PayAction(action="reject", id=pid).pack()
+    await feed(bot, callback_update(bot, TEACHER_ID, reject, photo=True))
+    session.expire_all()
+    assert (await session.get(Payment, pid)).status == PaymentStatus.rejected
+    msg = [t for t in texts_to(bot, STUDENT) if "не получили" in t]
+    assert msg and "6000 ₽ за 8 занятий" in msg[0]
+    # под чеком у учителя меняется подпись, а не текст
+    from aiogram.methods import EditMessageCaption
+
+    assert any(isinstance(r, EditMessageCaption) for r in sent_to(bot, TEACHER_ID))
+
+    # повторное нажатие на старые кнопки — не обрабатываем второй раз
+    std = PayAction(action="std", id=pid).pack()
+    await feed(bot, callback_update(bot, TEACHER_ID, std, photo=True))
+    session.expire_all()
+    assert (await session.get(Payment, pid)).status == PaymentStatus.rejected
+
+    # после отклонения ученик может отметить оплату заново
+    await feed(bot, callback_update(bot, STUDENT, "paid", "Anna"))
+    await feed(bot, photo_update(bot, STUDENT, name="Anna"))
+    assert len((await session.scalars(select(Payment))).all()) == 2
+
+
+async def test_confirm_from_receipt_asks_date_in_new_message(bot, session):
+    from sqlalchemy import select
+
+    await _active(session, next_payment_date=date(2026, 12, 17))
+    await feed(bot, photo_update(bot, STUDENT, name="Anna"))
+    payment = await session.scalar(select(Payment))
+    std = PayAction(action="std", id=payment.id).pack()
+    await feed(bot, callback_update(bot, TEACHER_ID, std, photo=True))
+    assert any("До какой даты оплачено" in t for t in texts_to(bot, TEACHER_ID))
+    await feed(bot, callback_update(bot, TEACHER_ID, PayDate(id=payment.id, days=14).pack()))
+    assert (await get_student(session)).next_payment_date == date(2026, 12, 31)

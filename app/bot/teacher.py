@@ -38,7 +38,7 @@ from app.bot.keyboards import (
     teacher_menu_kb,
 )
 from app.config import settings
-from app.models import Broadcast, Payment, Student, StudentStatus
+from app.models import Broadcast, Payment, PaymentStatus, Student, StudentStatus
 from app.services import notify
 from app.services.backup import sqlite_backup, sqlite_path
 from app.services.money import parse_package
@@ -91,9 +91,19 @@ class BroadcastForm(StatesGroup):
     message = State()
 
 
+async def _edit_message(
+    message: Message, text: str, kb: InlineKeyboardMarkup | None = None
+) -> None:
+    """Текст — edit_text; фото/файл (чек ученика) — меняем подпись."""
+    with contextlib.suppress(TelegramBadRequest):  # «message is not modified» и т.п.
+        if message.text is not None:
+            await message.edit_text(text, reply_markup=kb)
+        else:
+            await message.edit_caption(caption=text[:1024], reply_markup=kb)
+
+
 async def _edit(callback: CallbackQuery, text: str, kb: InlineKeyboardMarkup | None = None) -> None:
-    with contextlib.suppress(TelegramBadRequest):  # «message is not modified»
-        await callback.message.edit_text(text, reply_markup=kb)
+    await _edit_message(callback.message, text, kb)
 
 
 def _counts(raw: dict[StudentStatus, int]) -> dict[str, int]:
@@ -297,21 +307,25 @@ async def _start_teacher_payment(message: Message, session: AsyncSession, studen
 async def _ask_date(message: Message, payment: Payment, header: str, edit: bool) -> None:
     text = f"{header}\n\n{texts.ask_payment_date(payment.student)}"
     kb = payment_date_kb(payment.id, date_suggestions(payment.student, today_local()))
-    if edit:
-        with contextlib.suppress(TelegramBadRequest):
-            await message.edit_text(text, reply_markup=kb)
+    if edit and message.text is not None:
+        await _edit_message(message, text, kb)
     else:
+        if edit:  # чек: оставляем фото, убираем кнопки, шаг с датой — отдельным сообщением
+            await _edit_message(message, f"{message.html_text}\n\n<i>{header}</i>")
         await message.answer(text, reply_markup=kb)
 
 
 @router.message(F.text == texts.BTN_PAYMENTS)
-async def payments(message: Message, state: FSMContext, session: AsyncSession) -> None:
+async def payments(message: Message, state: FSMContext, session: AsyncSession, bot: Bot) -> None:
     await state.clear()
     pending = await pending_payments(session)
     if not pending:
         await message.answer(texts.NO_PENDING_PAYMENTS)
     for p in pending:
-        await message.answer(texts.teacher_payment(p), reply_markup=payment_confirm_kb(p))
+        text = texts.teacher_payment(p)
+        if p.receipt_message_id and await notify.send_receipt(bot, message.chat.id, p, text):
+            continue
+        await message.answer(text, reply_markup=payment_confirm_kb(p))
 
     today = today_local()
     for student in await due_students(session, today + timedelta(days=settings.review_days_before)):
@@ -343,11 +357,21 @@ async def new_student_action(
 
 @router.callback_query(PayAction.filter())
 async def payment_action(
-    callback: CallbackQuery, callback_data: PayAction, session: AsyncSession, state: FSMContext
+    callback: CallbackQuery,
+    callback_data: PayAction,
+    session: AsyncSession,
+    state: FSMContext,
+    bot: Bot,
 ) -> None:
     payment = await session.get(Payment, callback_data.id)
     if not payment:
         await callback.answer("Оплата не найдена", show_alert=True)
+        return
+    if payment.status != PaymentStatus.pending:
+        # кнопки под старым сообщением (например, чек пришёл дважды) — повторно не обрабатываем
+        await callback.answer(texts.PAYMENT_ALREADY_HANDLED, show_alert=True)
+        with contextlib.suppress(TelegramBadRequest):
+            await callback.message.edit_reply_markup(reply_markup=None)
         return
     match callback_data.action:
         case "std":
@@ -363,7 +387,10 @@ async def payment_action(
         case "reject":
             reject_payment(payment)
             await session.commit()
-            await _edit(callback, f"{callback.message.html_text}\n\n<i>❌ Оплата отклонена</i>")
+            await notify.notify_payment_rejected(bot, payment)
+            await _edit(
+                callback, f"{callback.message.html_text}\n\n<i>{texts.PAYMENT_REJECTED_NOTE}</i>"
+            )
     await callback.answer()
 
 
@@ -394,8 +421,7 @@ async def _finish_payment(
     await notify.notify_payment_confirmed(bot, payment.student, payment)
     text = f"{texts.payment_accepted(payment)}\n{texts.payment_date_set(payment.student)}"
     if edit:
-        with contextlib.suppress(TelegramBadRequest):
-            await message.edit_text(text)
+        await _edit_message(message, text)
     else:
         await message.answer(text)
 
@@ -526,7 +552,7 @@ async def remind_all_send(callback: CallbackQuery, session: AsyncSession, bot: B
     students = await active_students(session)
     await _edit(callback, texts.sending(len(students)))
     sent, failed = await notify.remind_all(bot, students)
-    session.add(Broadcast(text=texts.REMINDER, sent_count=sent, failed_count=failed))
+    session.add(Broadcast(text=texts.reminder(), sent_count=sent, failed_count=failed))
     await session.commit()
     await _edit(callback, texts.delivered(sent, failed))
 

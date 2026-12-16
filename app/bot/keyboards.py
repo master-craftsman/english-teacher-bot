@@ -14,6 +14,7 @@ from app.models import Payment, Student, StudentStatus
 from app.services.money import money, symbol
 
 PAID_CALLBACK = "paid"
+NO_RECEIPT_CALLBACK = "paid_noreceipt"
 
 
 class TeacherAction(CallbackData, prefix="t"):
@@ -82,6 +83,12 @@ def main_kb() -> ReplyKeyboardMarkup:
 
 def paid_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[_btn(texts.PAID_BUTTON, PAID_CALLBACK)]])
+
+
+def receipt_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn(texts.NO_RECEIPT_BUTTON, NO_RECEIPT_CALLBACK)]]
+    )
 
 
 # ---------- учитель ----------

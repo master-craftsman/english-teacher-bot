@@ -41,17 +41,18 @@ APPROVED = (
     f"Для этого нажмите кнопку «{MY_PAYMENT_BUTTON}»."
 )
 
-REMINDER = (
-    "<b>Hey there!</b>\n\n"
-    "У вас прошёл последний урок по абонементу.\n\n"
-    f"Пожалуйста, внесите оплату не позднее чем за {_DEADLINE_TEXT} "
-    "до следующего занятия ❤️\n\n"
-    "Ссылка на оплату закреплена в чате. По возможности выбирайте оплату <b>через СБП</b>.\n\n"
-    "После оплаты отправьте чек или скриншот в личные сообщения преподавателю "
-    f"и нажмите кнопку «<b>{PAID_BUTTON}</b>» в боте."
-)
 
 PAYMENT_REPORTED = "Спасибо!\n\nСообщение об оплате отправлено преподавателю."
+PAYMENT_REPORTED_WITH_RECEIPT = "Спасибо!\n\nСообщение об оплате и чек отправлены преподавателю."
+ASK_RECEIPT = (
+    "📎 Прикрепите, пожалуйста, <b>чек или скриншот оплаты</b> — фото или файл прямо сюда.\n"
+    "Я перешлю его преподавателю."
+)
+RECEIPT_EXPECTED = "Пришлите чек фото или файлом — или нажмите «Отправить без чека»."
+NO_RECEIPT_BUTTON = "Отправить без чека"
+PAYMENT_ALREADY_REPORTED = (
+    "Оплата уже отмечена — ждём подтверждения преподавателя. Чек можно прислать сюда."
+)
 
 
 def fmt_date(d: date | None) -> str:
@@ -78,6 +79,34 @@ def payment_info(student) -> str:
         "💳 <b>Информация об оплате</b>\n\n"
         f"Стоимость: {package_text(student.lessons_per_package, student.price, student.currency)}\n"
         f"Дата следующей оплаты: {fmt_date(student.next_payment_date)}"
+    )
+
+
+def reminder(student=None) -> str:
+    """Напоминание «Hey there!». С учеником — с его суммой и числом занятий."""
+    due = ""
+    if student is not None:
+        pkg = package_text(student.lessons_per_package, student.price, student.currency)
+        due = f"К оплате: <b>{pkg}</b>\n\n"
+    return (
+        "<b>Hey there!</b>\n\n"
+        "У вас прошёл последний урок по абонементу.\n\n"
+        f"{due}"
+        f"Пожалуйста, внесите оплату не позднее чем за {_DEADLINE_TEXT} "
+        "до следующего занятия ❤️\n\n"
+        "Ссылка на оплату закреплена в чате. По возможности выбирайте оплату <b>через СБП</b>.\n\n"
+        f"После оплаты нажмите кнопку «<b>{PAID_BUTTON}</b>» и прикрепите чек или скриншот "
+        "прямо сюда, в бот."
+    )
+
+
+def payment_rejected(payment) -> str:
+    pkg = package_text(payment.lessons, payment.amount, payment.currency)
+    return (
+        "😔 К сожалению, мы не получили вашу оплату "
+        f"({pkg}).\n\n"
+        "Проверьте, пожалуйста, перевод и попробуйте ещё раз. Если вы уверены, что всё оплачено, — "
+        f"нажмите «{PAID_BUTTON}» и пришлите чек, или напишите преподавателю."
     )
 
 
@@ -204,12 +233,20 @@ def teacher_new_student(name: str, username: str | None) -> str:
     return f"🆕 Новый ученик зарегистрировался: <b>{name}</b>{_handle(username)}"
 
 
-def teacher_payment(payment) -> str:
+def teacher_payment(payment, caption: str | None = None) -> str:
     st = payment.student
-    return (
+    receipt = "🧾 Чек прикреплён" if payment.receipt_message_id else "🧾 Без чека"
+    text = (
         f"💰 <b>{st.full_name}</b>{_handle(st.username)} отметил(а) оплату.\n"
-        f"Обычный пакет: {package_text(payment.lessons, payment.amount, payment.currency)}"
+        f"Обычный пакет: {package_text(payment.lessons, payment.amount, payment.currency)}\n"
+        f"{receipt}"
     )
+    if caption:
+        text += f"\nПодпись ученика: {caption}"
+    return text
+
+
+PAYMENT_ALREADY_HANDLED = "Эта оплата уже обработана"
 
 
 def payment_accepted(payment) -> str:
@@ -254,6 +291,7 @@ def review_item(student, today: date) -> str:
 
 
 REVIEW_SENT = "🔔 Напоминание отправлено"
+PAYMENT_REJECTED_NOTE = "❌ Оплата отклонена — ученику отправлено сообщение"
 REVIEW_SKIPPED = "⏭ Пропущено — ученик останется в «💰 Оплаты», пока не сменится дата"
 REVIEW_FAILED = "⚠️ Не доставлено — ученик заблокировал бота?"
 
@@ -282,7 +320,11 @@ def confirm_broadcast(n: int) -> str:
 
 def confirm_remind_all(n: int) -> str:
     who = f"{n} {plural(n, 'активному ученику', 'активным ученикам', 'активным ученикам')}"
-    return f"Отправить напоминание об оплате {who}?\n\n———\n{REMINDER}"
+    return (
+        f"Отправить напоминание об оплате {who}?\n"
+        "У каждого в тексте будет его сумма и число занятий.\n\n———\n"
+        f"{reminder()}"
+    )
 
 
 def sending(n: int) -> str:

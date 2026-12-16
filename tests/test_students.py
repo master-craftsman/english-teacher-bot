@@ -157,7 +157,7 @@ def test_plural():
         "часа",
         "часов",
     ]
-    assert "за 24 часа до следующего занятия" in texts.REMINDER
+    assert "за 24 часа до следующего занятия" in texts.reminder()
 
 
 def test_port_from_panel_server_port(monkeypatch):

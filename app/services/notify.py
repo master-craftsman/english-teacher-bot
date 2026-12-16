@@ -32,7 +32,7 @@ async def notify_approved(bot: Bot, student: Student) -> bool:
 
 
 async def send_reminder(bot: Bot, student: Student) -> bool:
-    return await safe_send(bot, student.tg_id, texts.REMINDER, reply_markup=paid_kb())
+    return await safe_send(bot, student.tg_id, texts.reminder(student), reply_markup=paid_kb())
 
 
 async def notify_payment_confirmed(bot: Bot, student: Student, payment: Payment) -> bool:
@@ -47,10 +47,36 @@ async def notify_teachers_new_student(bot: Bot, student: Student) -> None:
         await safe_send(bot, tid, text, reply_markup=teacher_student_kb(student.id))
 
 
-async def notify_teachers_payment(bot: Bot, payment: Payment) -> None:
-    text = texts.teacher_payment(payment)
+async def notify_teachers_payment(bot: Bot, payment: Payment, caption: str | None = None) -> None:
+    """Учителю: «ученик отметил оплату» + кнопки. Если есть чек — копия чека с этой подписью."""
+    text = texts.teacher_payment(payment, caption)
+    kb = payment_confirm_kb(payment)
     for tid in settings.teacher_ids:
-        await safe_send(bot, tid, text, reply_markup=payment_confirm_kb(payment))
+        if payment.receipt_message_id and await send_receipt(bot, tid, payment, text):
+            continue
+        await safe_send(bot, tid, text, reply_markup=kb)
+
+
+async def send_receipt(bot: Bot, chat_id: int, payment: Payment, caption: str) -> bool:
+    """Копия чека ученика учителю, с подписью и кнопками подтверждения."""
+    try:
+        await bot.copy_message(
+            chat_id,
+            from_chat_id=payment.student.tg_id,
+            message_id=payment.receipt_message_id,
+            caption=caption,
+            reply_markup=payment_confirm_kb(payment),
+        )
+        return True
+    except TelegramAPIError as e:
+        log.warning("Не удалось переслать чек оплаты #%s: %s", payment.id, e)
+        return False
+
+
+async def notify_payment_rejected(bot: Bot, payment: Payment) -> bool:
+    return await safe_send(
+        bot, payment.student.tg_id, texts.payment_rejected(payment), reply_markup=paid_kb()
+    )
 
 
 async def safe_copy(bot: Bot, chat_id: int, from_chat_id: int, message_id: int) -> bool:

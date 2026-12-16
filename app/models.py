@@ -72,6 +72,8 @@ class Payment(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(3), server_default="RUB")
     lessons: Mapped[int | None] = mapped_column(Integer)
+    # Чек/скриншот: id сообщения ученика в его чате с ботом (копируется учителю)
+    receipt_message_id: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[PaymentStatus] = mapped_column(
         _enum(PaymentStatus), default=PaymentStatus.pending, index=True
     )
