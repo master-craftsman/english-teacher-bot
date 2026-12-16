@@ -18,11 +18,12 @@ main() {
   cd "$(dirname "$0")" || exit 1
   ROOT="$PWD"
 
-  UV_VERSION="${UV_VERSION:-0.11.25}"
+  # Переменные окружения панели важнее; иначе берём из .env, иначе — значение по умолчанию
+  UV_VERSION="${UV_VERSION:-$(env_file_var UV_VERSION 0.11.25)}"
   PYTHON="${PYTHON:-$(command -v python3 || command -v python)}"
-  BRANCH="${BRANCH:-main}"
-  AUTO_UPDATE="${AUTO_UPDATE:-0}"
-  UPDATE_INTERVAL="${UPDATE_INTERVAL:-60}"
+  BRANCH="${BRANCH:-$(env_file_var BRANCH main)}"
+  AUTO_UPDATE="${AUTO_UPDATE:-$(env_file_var AUTO_UPDATE 0)}"
+  UPDATE_INTERVAL="${UPDATE_INTERVAL:-$(env_file_var UPDATE_INTERVAL 60)}"
 
   export UV_PYTHON_DOWNLOADS=never # Python из образа, свой не качаем
   export UV_NO_CACHE=1             # без кэша пакетов: на Free всего 1 ГБ диска
@@ -30,17 +31,15 @@ main() {
   export UV_PROJECT_ENVIRONMENT="$ROOT/.venv"
 
   APP_PID=""
+  FAILED_SHA=""
   trap shutdown INT TERM
 
-  if auto_update_on; then
-    if fetch_new; then
-      git reset -q --hard "$NEW_SHA"
-      log "Код обновлён до $(short HEAD)"
-    fi
-  fi
-
   ensure_uv || exit 1
-  sync_deps || exit 1
+  if auto_update_on && fetch_new; then
+    deploy "$NEW_SHA" # при старте: обновить код, если uv sync не удался — откатиться
+  else
+    sync_deps || exit 1
+  fi
   start_app
 
   local last_check
@@ -58,11 +57,20 @@ main() {
 
     if auto_update_on && (($(date +%s) - last_check >= UPDATE_INTERVAL)); then
       last_check=$(date +%s)
-      if fetch_new; then
+      if fetch_new && [[ "$NEW_SHA" != "$FAILED_SHA" ]]; then
         deploy "$NEW_SHA"
       fi
     fi
   done
+}
+
+# Значение KEY из .env (без кавычек), либо $2 по умолчанию. .env не исполняется как скрипт.
+env_file_var() {
+  local value=""
+  if [[ -f .env ]]; then
+    value=$(grep -E "^[[:space:]]*$1=" .env | tail -n 1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^["'"'"']//' -e 's/["'"'"']$//')
+  fi
+  echo "${value:-$2}"
 }
 
 log() { echo "==> [$(date '+%H:%M:%S')] $*"; }
@@ -118,19 +126,25 @@ stop_app() {
   APP_PID=""
 }
 
+# Переключает код на коммит $1 и ставит зависимости; перезапускает приложение, если оно запущено.
+# Если uv sync упал — откат на прежний коммит; этот коммит больше не пробуем до следующего пуша.
 deploy() {
   local new="$1" old
   old=$(git rev-parse HEAD)
   log "Новая версия: $(short "$old") → $(short "$new")"
   git reset -q --hard "$new"
   if sync_deps; then
-    log "Перезапуск приложения"
-    stop_app
-    start_app
+    FAILED_SHA=""
+    if [[ -n "$APP_PID" ]]; then
+      log "Перезапуск приложения"
+      stop_app
+      start_app
+    fi
   else
-    log "uv sync не удался — откат на $(short "$old"), приложение продолжает работать"
+    FAILED_SHA="$new"
+    log "uv sync не удался — откат на $(short "$old"), работает прежняя версия"
     git reset -q --hard "$old"
-    sync_deps
+    sync_deps || exit 1
   fi
 }
 

@@ -5,7 +5,9 @@ Telegram-бот для учителя английского: регистрац
 
 **Стек:** FastAPI · SQLAlchemy 2 (async) · Alembic · aiogram 3 · SQLAdmin · SQLite / MySQL / PostgreSQL
 
-🚀 **Хостинг на Wispbyte (бесплатный тариф): [DEPLOY_WISPBYTE.md](DEPLOY_WISPBYTE.md)**
+🚀 **Хостинг на Wispbyte (бесплатный тариф) с автодеплоем: [DEPLOY_WISPBYTE.md](DEPLOY_WISPBYTE.md)**
+
+`git push` в `main` → CI (ruff + pytest) → ветка `production` → сервер сам подтягивает код за ~минуту.
 
 ## Как это выглядит для ученика
 
@@ -99,7 +101,8 @@ app/
 migrations/          Alembic
 tests/               pytest
 main.py              точка входа (миграции + сервер + бот)
-start.sh             запуск на сервере без Docker: uv sync --frozen → main.py
+start.sh             запуск на сервере без Docker: uv sync --frozen → main.py + автообновление из Git
+.github/workflows/   CI: линтер, тесты, выкладка зелёного main в ветку production
 requirements.txt     запасной вариант для pip (генерируется из uv.lock)
 scripts/             сборка архива для Wispbyte
 ```
