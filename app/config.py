@@ -4,8 +4,11 @@
 Полный список с описанием — в .env.example.
 """
 
+from datetime import time
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,11 +49,29 @@ class Settings(BaseSettings):
     # --- Кабинет учителя (в боте) ---
     school_title: str = "English Teacher"
 
-    # --- Оплата и рассылки ---
-    default_price: int = 6000
-    payment_period_days: int = 28
+    # --- Оплата: пакет по умолчанию для новых учеников (у каждого меняется в карточке) ---
+    default_lessons: int = 8
+    default_price: Decimal = Decimal(6000)
+    default_currency: str = "RUB"
+    # Валюты, из которых учитель выбирает (коды ISO через запятую)
+    currencies: str = "RUB,USD,EUR,KZT"
     payment_deadline_hours: int = 24
     broadcast_delay_seconds: float = 0.05
+
+    # --- Ревью напоминаний: в это время учителю приходит список, у кого подошла дата оплаты ---
+    auto_review: bool = True
+    review_time: time = time(10, 0)
+    timezone: str = "Europe/Moscow"
+    # За сколько дней до даты оплаты показывать ученика на ревью (0 — в сам день)
+    review_days_before: int = 0
+
+    @property
+    def currency_list(self) -> list[str]:
+        return [c.strip().upper() for c in self.currencies.split(",") if c.strip()]
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
 
     @model_validator(mode="after")
     def _finalize(self) -> "Settings":
@@ -61,6 +82,13 @@ class Settings(BaseSettings):
         if is_file_sqlite and not Path(url.database).is_absolute():
             url = url.set(database=str(ROOT / url.database))
             self.database_url = url.render_as_string(hide_password=False)
+        self.default_currency = self.default_currency.strip().upper()
+        if self.default_currency not in self.currency_list:
+            self.currencies = ",".join([self.default_currency, *self.currency_list])
+        try:
+            ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise ValueError(f"Неизвестный TIMEZONE: {self.timezone}") from e
         if not self.teacher_ids:
             raise ValueError("Укажите хотя бы один TEACHER_IDS — иначе кабинет учителя недоступен")
         if self.bot_mode == "webhook" and not self.webhook_secret:

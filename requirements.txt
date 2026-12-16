@@ -95,6 +95,8 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
+tzdata==2026.6
+    # via english-teacher-bot
 uvicorn==0.58.0
     # via english-teacher-bot
 yarl==1.25.1

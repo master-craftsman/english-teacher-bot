@@ -1,6 +1,7 @@
 """Бизнес-логика без зависимости от Telegram — используется хендлерами ученика и учителя."""
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +29,8 @@ async def register_student(
         username=username,
         full_name=full_name,
         price=settings.default_price,
+        currency=settings.default_currency,
+        lessons_per_package=settings.default_lessons,
         status=StudentStatus.pending,
     )
     session.add(student)
@@ -67,25 +70,55 @@ async def report_payment(session: AsyncSession, student: Student) -> tuple[Payme
     )
     if existing:
         return existing, False
-    payment = Payment(student_id=student.id, amount=student.price, status=PaymentStatus.pending)
+    payment = Payment(
+        student_id=student.id,
+        amount=student.price,
+        currency=student.currency,
+        lessons=student.lessons_per_package,
+        status=PaymentStatus.pending,
+    )
     session.add(payment)
     await session.flush()
     return payment, True
 
 
-def confirm_payment(payment: Payment, student: Student, today: date | None = None) -> bool:
-    """Подтверждает оплату и сдвигает дату следующей оплаты на период абонемента.
+def confirm_payment(
+    payment: Payment,
+    lessons: int | None = None,
+    amount: Decimal | None = None,
+    currency: str | None = None,
+) -> bool:
+    """Подтверждает оплату. Занятия/сумма/валюта — если ученик заплатил не по своему пакету.
 
-    Если дата не была назначена — считаем от сегодняшнего дня.
+    Дату следующей оплаты ставит учитель отдельным шагом (set_payment_date).
     """
     if payment.status == PaymentStatus.confirmed:
         return False
-    base = student.next_payment_date or today or date.today()
-    student.next_payment_date = base + timedelta(days=settings.payment_period_days)
+    if lessons is not None:
+        payment.lessons = lessons
+    if amount is not None:
+        payment.amount = amount
+    if currency is not None:
+        payment.currency = currency
     payment.status = PaymentStatus.confirmed
     payment.confirmed_at = datetime.now(UTC)
-    payment.paid_until = student.next_payment_date
     return True
+
+
+def set_payment_date(payment: Payment, student: Student, new_date: date | None) -> None:
+    """Дата следующей оплаты (последнее оплаченное занятие) после подтверждённой оплаты.
+
+    None — оставить прежнюю дату.
+    """
+    if new_date is not None:
+        student.next_payment_date = new_date
+    payment.paid_until = student.next_payment_date
+
+
+def date_suggestions(student: Student, today: date, weeks=(1, 2, 4)) -> list[tuple[int, date]]:
+    """Варианты «+N недель» от прежней даты оплаты (или от сегодня, если её не было)."""
+    base = student.next_payment_date or today
+    return [(w * 7, base + timedelta(weeks=w)) for w in weeks]
 
 
 def reject_payment(payment: Payment) -> bool:
@@ -125,6 +158,30 @@ async def pending_payments(session: AsyncSession) -> list[Payment]:
     return list(result)
 
 
+async def due_students(session: AsyncSession, until: date) -> list[Student]:
+    """Активные ученики, у которых дата оплаты не позже until (подошла или просрочена)."""
+    result = await session.scalars(
+        select(Student)
+        .where(
+            Student.status == StudentStatus.active,
+            Student.next_payment_date.is_not(None),
+            Student.next_payment_date <= until,
+        )
+        .order_by(Student.next_payment_date, Student.id)
+    )
+    return list(result)
+
+
+async def students_for_review(
+    session: AsyncSession, today: date, days_before: int
+) -> list[Student]:
+    """Кого показать учителю на ежедневном ревью: дата подошла и по этой дате ревью ещё не было."""
+    until = today + timedelta(days=days_before)
+    return [
+        s for s in await due_students(session, until) if s.review_sent_for != s.next_payment_date
+    ]
+
+
 async def upcoming_payments(session: AsyncSession, limit: int = 10) -> list[Student]:
     result = await session.scalars(
         select(Student)
@@ -136,20 +193,15 @@ async def upcoming_payments(session: AsyncSession, limit: int = 10) -> list[Stud
 
 
 async def record_payment_by_teacher(session: AsyncSession, student: Student) -> Payment:
-    """Учитель сам отмечает, что деньги пришли (ученик мог не нажать «Оплачено»)."""
+    """Учитель сам отмечает, что деньги пришли (ученик мог не нажать «Оплачено»).
+
+    Создаёт (или берёт уже ожидающую) запись; подтверждение — следующим шагом с выбором пакета.
+    """
     payment, _ = await report_payment(session, student)
-    confirm_payment(payment, student)
     return payment
 
 
 # ---------- разбор ввода учителя ----------
-
-
-def parse_price(text: str) -> int | None:
-    digits = text.replace(" ", "").replace("₽", "").replace("р", "").strip()
-    if digits.isdigit() and 0 < int(digits) <= 1_000_000:
-        return int(digits)
-    return None
 
 
 def parse_date(text: str, today: date | None = None) -> date | None:

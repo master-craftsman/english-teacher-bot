@@ -1,3 +1,5 @@
+from datetime import date
+
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
     InlineKeyboardButton,
@@ -7,16 +9,42 @@ from aiogram.types import (
 )
 
 from app import texts
-from app.models import Student, StudentStatus
+from app.config import settings
+from app.models import Payment, Student, StudentStatus
+from app.services.money import money, symbol
 
 PAID_CALLBACK = "paid"
 
 
 class TeacherAction(CallbackData, prefix="t"):
-    """Кнопки под уведомлениями учителю."""
+    """Кнопки под уведомлением о новом ученике."""
 
-    action: str  # approve | block | confirm | reject
+    action: str  # approve | block
     id: int
+
+
+class PayAction(CallbackData, prefix="p"):
+    """Подтверждение оплаты: std — по пакету, custom — ввести своё, reject — не пришла."""
+
+    action: str
+    id: int  # payment id
+
+
+class PayDate(CallbackData, prefix="pd"):
+    """Дата следующей оплаты после подтверждения: days > 0 — +N дней, 0 — оставить, -1 — ввести."""
+
+    id: int  # payment id
+    days: int
+
+
+class SetCurrency(CallbackData, prefix="cur"):
+    id: int  # student id
+    code: str
+
+
+class Review(CallbackData, prefix="rv"):
+    action: str  # send | paid | date | skip
+    id: int  # student id
 
 
 class StudentList(CallbackData, prefix="sl"):
@@ -25,7 +53,7 @@ class StudentList(CallbackData, prefix="sl"):
 
 
 class StudentCard(CallbackData, prefix="sc"):
-    # open | approve | block | unblock | remind | paid | price | date | note
+    # open | approve | block | unblock | remind | paid | package | currency | date | note
     action: str
     id: int
 
@@ -84,13 +112,57 @@ def teacher_student_kb(student_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def teacher_payment_kb(payment_id: int) -> InlineKeyboardMarkup:
+def payment_confirm_kb(payment: Payment) -> InlineKeyboardMarkup:
+    std = f"✅ {payment.lessons or '?'} зан. · {money(payment.amount, payment.currency)}"
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [_btn(std, PayAction(action="std", id=payment.id))],
             [
-                _btn("✅ Оплата пришла", TeacherAction(action="confirm", id=payment_id)),
-                _btn("❌ Не пришла", TeacherAction(action="reject", id=payment_id)),
-            ]
+                _btn("✏️ Другая сумма / занятия", PayAction(action="custom", id=payment.id)),
+                _btn("❌ Не пришла", PayAction(action="reject", id=payment.id)),
+            ],
+        ]
+    )
+
+
+def payment_date_kb(payment_id: int, suggestions: list[tuple[int, date]]) -> InlineKeyboardMarkup:
+    weeks = {7: "+1 нед", 14: "+2 нед", 28: "+4 нед"}
+    row = [
+        _btn(f"{weeks.get(days, f'+{days} дн')} → {d:%d.%m}", PayDate(id=payment_id, days=days))
+        for days, d in suggestions
+    ]
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            row,
+            [
+                _btn("📅 Ввести дату", PayDate(id=payment_id, days=-1)),
+                _btn("Оставить как есть", PayDate(id=payment_id, days=0)),
+            ],
+        ]
+    )
+
+
+def currency_kb(student: Student) -> InlineKeyboardMarkup:
+    buttons = [
+        _btn(
+            f"{'• ' if code == student.currency else ''}{code} {symbol(code)}",
+            SetCurrency(id=student.id, code=code),
+        )
+        for code in settings.currency_list
+    ]
+    rows = [buttons[i : i + 3] for i in range(0, len(buttons), 3)]
+    rows.append([_btn("⬅️ Назад", StudentCard(action="open", id=student.id))])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def review_kb(student: Student) -> InlineKeyboardMarkup:
+    def act(action: str) -> Review:
+        return Review(action=action, id=student.id)
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("🔔 Напомнить", act("send")), _btn("✅ Уже оплатил", act("paid"))],
+            [_btn("📅 Другая дата", act("date")), _btn("⏭ Пропустить", act("skip"))],
         ]
     )
 
@@ -136,8 +208,9 @@ def student_card_kb(student: Student) -> InlineKeyboardMarkup:
         rows = [
             [_btn("🔔 Напомнить об оплате", act("remind"))],
             [_btn("✅ Оплата получена", act("paid"))],
-            [_btn("💵 Цена", act("price")), _btn("📅 Дата оплаты", act("date"))],
-            [_btn("📝 Заметка", act("note")), _btn("🚫 В архив", act("block"))],
+            [_btn("📦 Пакет и цена", act("package")), _btn("💱 Валюта", act("currency"))],
+            [_btn("📅 Дата оплаты", act("date")), _btn("📝 Заметка", act("note"))],
+            [_btn("🚫 В архив", act("block"))],
         ]
     else:
         rows = [[_btn("♻️ Вернуть", act("unblock")), _btn("📝 Заметка", act("note"))]]

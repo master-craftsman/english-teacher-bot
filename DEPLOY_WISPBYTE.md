@@ -103,9 +103,16 @@ DATABASE_URL=sqlite+aiosqlite:///data/bot.db
 
 SCHOOL_TITLE=English with Lola
 
+# Пакет по умолчанию для новых учеников и валюты на выбор
+DEFAULT_LESSONS=8
 DEFAULT_PRICE=6000
-PAYMENT_PERIOD_DAYS=28
+DEFAULT_CURRENCY=RUB
+CURRENCIES=RUB,USD,EUR,KZT
 PAYMENT_DEADLINE_HOURS=24
+
+# Ежедневное ревью напоминаний учителю
+REVIEW_TIME=10:00
+TIMEZONE=Europe/Moscow
 
 # Как часто проверять GitHub на новую версию, секунд (0 — не проверять)
 UPDATE_INTERVAL=60

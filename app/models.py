@@ -1,7 +1,8 @@
 import enum
 from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,8 +36,19 @@ class Student(Base):
     status: Mapped[StudentStatus] = mapped_column(
         _enum(StudentStatus), default=StudentStatus.pending, index=True
     )
-    price: Mapped[int] = mapped_column(Integer, default=lambda: settings.default_price)
+    # Пакет по умолчанию: столько занятий за такую сумму в такой валюте
+    lessons_per_package: Mapped[int] = mapped_column(
+        Integer, default=lambda: settings.default_lessons, server_default="8"
+    )
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=lambda: settings.default_price)
+    currency: Mapped[str] = mapped_column(
+        String(3), default=lambda: settings.default_currency, server_default="RUB"
+    )
+    # Дата следующей оплаты = дата последнего оплаченного занятия (ставит учитель)
     next_payment_date: Mapped[date | None] = mapped_column(Date)
+    # Для какой даты оплаты ученик уже показывался учителю на ревью (чтобы не повторять)
+    review_sent_for: Mapped[date | None] = mapped_column(Date)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sa_text("CURRENT_TIMESTAMP")
@@ -57,7 +69,9 @@ class Payment(Base):
     student_id: Mapped[int] = mapped_column(
         ForeignKey("students.id", ondelete="CASCADE"), index=True
     )
-    amount: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3), server_default="RUB")
+    lessons: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[PaymentStatus] = mapped_column(
         _enum(PaymentStatus), default=PaymentStatus.pending, index=True
     )
@@ -70,7 +84,7 @@ class Payment(Base):
     student: Mapped[Student] = relationship(back_populates="payments", lazy="joined")
 
     def __str__(self) -> str:
-        return f"#{self.id} · {self.amount} ₽"
+        return f"#{self.id} · {self.amount} {self.currency}"
 
 
 class Broadcast(Base):

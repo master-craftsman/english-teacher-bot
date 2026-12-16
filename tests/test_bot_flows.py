@@ -1,12 +1,22 @@
 """Сквозные сценарии через настоящий Dispatcher с фейковым Telegram."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from aiogram.methods import CopyMessage, SendDocument
 
 from app import texts
-from app.bot.keyboards import Confirm, StudentCard, StudentList, TeacherAction
+from app.bot.keyboards import (
+    Confirm,
+    PayAction,
+    PayDate,
+    Review,
+    SetCurrency,
+    StudentCard,
+    StudentList,
+    TeacherAction,
+)
 from app.bot.loader import dp
 from app.models import Broadcast, Payment, PaymentStatus, Student, StudentStatus
 from tests.conftest import TEACHER_ID
@@ -64,15 +74,16 @@ async def test_full_student_and_teacher_flow(bot, session):
         await feed(bot, callback_update(bot, STUDENT, "paid", "Anna"))
     assert sum("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID)) == 1
 
-    # 6. учитель подтверждает оплату из уведомления → +28 дней, ученику сообщение
+    # 6. учитель подтверждает «как обычно» → бот спрашивает дату → +4 недели от прежней
     from sqlalchemy import select
 
     payment = await session.scalar(select(Payment))
-    await feed(
-        bot, callback_update(bot, TEACHER_ID, TeacherAction(action="confirm", id=payment.id).pack())
-    )
+    await feed(bot, callback_update(bot, TEACHER_ID, PayAction(action="std", id=payment.id).pack()))
+    assert not any("подтвердил оплату" in t for t in texts_to(bot, STUDENT))  # ждём дату
+    await feed(bot, callback_update(bot, TEACHER_ID, PayDate(id=payment.id, days=28).pack()))
     assert (await get_student(session)).next_payment_date == date(2026, 12, 28)
-    assert any("подтвердил оплату" in t for t in texts_to(bot, STUDENT))
+    confirmed = [t for t in texts_to(bot, STUDENT) if "подтвердил оплату" in t]
+    assert confirmed and "6000 ₽ за 8 занятий" in confirmed[-1] and "28.12.2026" in confirmed[-1]
 
 
 async def test_stranger_cannot_use_teacher_actions(bot, session):
@@ -97,25 +108,26 @@ async def test_teacher_start_shows_menu_not_registration(bot, session):
     assert await get_student(session, TEACHER_ID) is None
 
 
-async def test_edit_price_validation_and_menu_button_escapes_input(bot, session):
+async def test_edit_package_currency_and_menu_button_escapes_input(bot, session):
     await feed(bot, message_update(bot, STUDENT, "/start", "Anna"))
     student = await get_student(session)
+    package = StudentCard(action="package", id=student.id).pack()
 
-    await feed(
-        bot, callback_update(bot, TEACHER_ID, StudentCard(action="price", id=student.id).pack())
-    )
+    await feed(bot, callback_update(bot, TEACHER_ID, package))
     await feed(bot, message_update(bot, TEACHER_ID, "дорого", "Teacher"))
-    assert texts.BAD_PRICE in texts_to(bot, TEACHER_ID)[-1]
-    await feed(bot, message_update(bot, TEACHER_ID, "7 500 ₽", "Teacher"))
-    assert (await get_student(session)).price == 7500
+    assert "Не понял" in texts_to(bot, TEACHER_ID)[-1]
+    await feed(bot, message_update(bot, TEACHER_ID, "4 100 USD", "Teacher"))
+    st = await get_student(session)
+    assert (st.lessons_per_package, st.price, st.currency) == (4, Decimal(100), "USD")
 
-    # кнопка меню во время ввода не считается ценой
-    await feed(
-        bot, callback_update(bot, TEACHER_ID, StudentCard(action="price", id=student.id).pack())
-    )
+    await feed(bot, callback_update(bot, TEACHER_ID, SetCurrency(id=student.id, code="EUR").pack()))
+    assert (await get_student(session)).currency == "EUR"
+
+    # кнопка меню во время ввода не считается пакетом
+    await feed(bot, callback_update(bot, TEACHER_ID, package))
     await feed(bot, message_update(bot, TEACHER_ID, texts.BTN_PAYMENTS, "Teacher"))
-    assert (await get_student(session)).price == 7500
-    assert texts.BAD_PRICE not in texts_to(bot, TEACHER_ID)[-1]
+    assert (await get_student(session)).lessons_per_package == 4
+    assert "Не понял" not in texts_to(bot, TEACHER_ID)[-1]
 
 
 async def test_broadcast_copies_to_active_students_only(bot, session):
@@ -141,19 +153,67 @@ async def test_broadcast_copies_to_active_students_only(bot, session):
     assert record.sent_count == 2 and "апдейт" in record.text
 
 
-async def test_teacher_marks_payment_received(bot, session):
+async def test_teacher_records_custom_payment_with_manual_date(bot, session):
     s = Student(tg_id=STUDENT, full_name="Anna", status=StudentStatus.active, price=6000,
-                next_payment_date=date.today())  # fmt: skip
+                lessons_per_package=8, currency="RUB", next_payment_date=date.today())  # fmt: skip
     session.add(s)
     await session.commit()
 
+    # «✅ Оплата получена» в карточке → выбор пакета → «Другая сумма» → 2 занятия за 1800
     await feed(bot, callback_update(bot, TEACHER_ID, StudentCard(action="paid", id=s.id).pack()))
-    student = await get_student(session)
-    assert student.next_payment_date == date.today() + timedelta(days=28)
     from sqlalchemy import select
 
     payment = await session.scalar(select(Payment))
+    await feed(
+        bot, callback_update(bot, TEACHER_ID, PayAction(action="custom", id=payment.id).pack())
+    )
+    await feed(bot, message_update(bot, TEACHER_ID, "2 1800", "Teacher"))
+    await feed(bot, callback_update(bot, TEACHER_ID, PayDate(id=payment.id, days=-1).pack()))
+    await feed(bot, message_update(bot, TEACHER_ID, "15.01.2027", "Teacher"))
+
+    session.expire_all()
+    payment = await session.scalar(select(Payment))
     assert payment.status == PaymentStatus.confirmed
+    assert (payment.lessons, payment.amount, payment.currency) == (2, Decimal(1800), "RUB")
+    assert (await get_student(session)).next_payment_date == date(2027, 1, 15)
+    # пакет ученика по умолчанию не изменился
+    assert (await get_student(session)).lessons_per_package == 8
+    assert any("1800 ₽ за 2 занятия" in t for t in texts_to(bot, STUDENT))
+
+
+async def test_review_job_and_teacher_sends_reminder(bot, session, monkeypatch):
+    from app.services import review
+
+    today = date(2026, 12, 17)
+    session.add_all(
+        [
+            Student(tg_id=STUDENT, full_name="Anna", status=StudentStatus.active, price=6000,
+                    next_payment_date=today),
+            Student(tg_id=501, full_name="Later", status=StudentStatus.active, price=6000,
+                    next_payment_date=today + timedelta(days=5)),
+        ]
+    )  # fmt: skip
+    await session.commit()
+
+    assert await review.run_review(bot, today) == 1
+    assert await review.run_review(bot, today) == 0  # повторно не присылаем
+    teacher_texts = texts_to(bot, TEACHER_ID)
+    assert any("Ревью напоминаний" in t for t in teacher_texts)
+    assert any("Anna" in t for t in teacher_texts) and not any("Later" in t for t in teacher_texts)
+    assert texts_to(bot, STUDENT) == []  # ученику само ничего не ушло
+
+    student = await get_student(session)
+    await feed(bot, callback_update(bot, TEACHER_ID, Review(action="send", id=student.id).pack()))
+    assert texts.REMINDER in texts_to(bot, STUDENT)
+    assert (await get_student(session)).reminded_at is not None
+
+
+async def test_payments_screen_shows_due_students_with_review_buttons(bot, session):
+    session.add(Student(tg_id=STUDENT, full_name="Anna", status=StudentStatus.active, price=6000,
+                        next_payment_date=date.today() - timedelta(days=2)))  # fmt: skip
+    await session.commit()
+    await feed(bot, message_update(bot, TEACHER_ID, texts.BTN_PAYMENTS, "Teacher"))
+    assert any("Anna" in t and "просрочено" in t for t in texts_to(bot, TEACHER_ID))
 
 
 async def test_backup_sends_sqlite_file(bot, session):

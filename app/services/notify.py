@@ -7,7 +7,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 
 from app import texts
-from app.bot.keyboards import main_kb, paid_kb, teacher_payment_kb, teacher_student_kb
+from app.bot.keyboards import main_kb, paid_kb, payment_confirm_kb, teacher_student_kb
 from app.config import settings
 from app.models import Payment, Student
 
@@ -35,8 +35,10 @@ async def send_reminder(bot: Bot, student: Student) -> bool:
     return await safe_send(bot, student.tg_id, texts.REMINDER, reply_markup=paid_kb())
 
 
-async def notify_payment_confirmed(bot: Bot, student: Student) -> bool:
-    return await safe_send(bot, student.tg_id, texts.payment_confirmed(student.next_payment_date))
+async def notify_payment_confirmed(bot: Bot, student: Student, payment: Payment) -> bool:
+    return await safe_send(
+        bot, student.tg_id, texts.payment_confirmed(payment, student.next_payment_date)
+    )
 
 
 async def notify_teachers_new_student(bot: Bot, student: Student) -> None:
@@ -45,10 +47,10 @@ async def notify_teachers_new_student(bot: Bot, student: Student) -> None:
         await safe_send(bot, tid, text, reply_markup=teacher_student_kb(student.id))
 
 
-async def notify_teachers_payment(bot: Bot, student: Student, payment: Payment) -> None:
-    text = texts.teacher_payment(student.full_name, student.username, payment.amount)
+async def notify_teachers_payment(bot: Bot, payment: Payment) -> None:
+    text = texts.teacher_payment(payment)
     for tid in settings.teacher_ids:
-        await safe_send(bot, tid, text, reply_markup=teacher_payment_kb(payment.id))
+        await safe_send(bot, tid, text, reply_markup=payment_confirm_kb(payment))
 
 
 async def safe_copy(bot: Bot, chat_id: int, from_chat_id: int, message_id: int) -> bool:

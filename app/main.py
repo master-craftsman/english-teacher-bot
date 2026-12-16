@@ -11,6 +11,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 
 from app.bot.loader import bot, dp
 from app.config import ROOT, settings
+from app.services.review import review_loop
 
 
 def _git_version() -> str:
@@ -74,6 +75,7 @@ async def stop_polling(bot: Bot, dispatcher: Dispatcher, task: asyncio.Task) -> 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     polling_task: asyncio.Task | None = None
+    review_task: asyncio.Task | None = None
     await setup_commands()
     if settings.bot_mode == "webhook":
         if settings.webhook_base_url:
@@ -87,8 +89,18 @@ async def lifespan(_: FastAPI):
         polling_task = start_polling(bot, dp)
         log.info("Бот запущен в режиме polling, версия %s", VERSION)
 
+    if settings.auto_review:
+        review_task = asyncio.create_task(review_loop(bot))
+        log.info(
+            "Ревью напоминаний: каждый день в %s (%s)", settings.review_time, settings.timezone
+        )
+
     yield
 
+    if review_task:
+        review_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await review_task
     if polling_task:
         await stop_polling(bot, dp, polling_task)
     else:

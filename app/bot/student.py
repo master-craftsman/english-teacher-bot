@@ -44,9 +44,7 @@ async def my_payment(message: Message, session: AsyncSession) -> None:
     if not student:
         await message.answer(texts.ALREADY_PENDING)
         return
-    await message.answer(
-        texts.payment_info(student.price, student.next_payment_date), reply_markup=paid_kb()
-    )
+    await message.answer(texts.payment_info(student), reply_markup=paid_kb())
 
 
 @router.callback_query(F.data == PAID_CALLBACK)
@@ -60,4 +58,4 @@ async def paid(callback: CallbackQuery, session: AsyncSession, bot: Bot) -> None
     await callback.message.answer(texts.PAYMENT_REPORTED)
     await callback.answer()
     if created:
-        await notify.notify_teachers_payment(bot, student, payment)
+        await notify.notify_teachers_payment(bot, payment)

@@ -3,6 +3,7 @@
 from datetime import date
 
 from app.config import settings
+from app.services.money import money, symbol
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -57,16 +58,34 @@ def fmt_date(d: date | None) -> str:
     return d.strftime("%d.%m.%Y") if d else "не назначена"
 
 
-def payment_info(price: int, next_date: date | None) -> str:
+def lessons_text(n: int | None) -> str:
+    if not n:
+        return "—"
+    return f"{n} {plural(n, 'занятие', 'занятия', 'занятий')}"
+
+
+def package_text(lessons: int | None, amount, currency: str) -> str:
+    """«6000 ₽ за 8 занятий»"""
     return (
-        "💳 <b>Информация об оплате</b>\n\n"
-        f"Стоимость: {price} ₽\n"
-        f"Дата следующей оплаты: {fmt_date(next_date)}"
+        f"{money(amount, currency)} за {lessons_text(lessons)}"
+        if lessons
+        else money(amount, currency)
     )
 
 
-def payment_confirmed(next_date: date | None) -> str:
-    return f"✅ Преподаватель подтвердил оплату.\nДата следующей оплаты: {fmt_date(next_date)}"
+def payment_info(student) -> str:
+    return (
+        "💳 <b>Информация об оплате</b>\n\n"
+        f"Стоимость: {package_text(student.lessons_per_package, student.price, student.currency)}\n"
+        f"Дата следующей оплаты: {fmt_date(student.next_payment_date)}"
+    )
+
+
+def payment_confirmed(payment, next_date: date | None) -> str:
+    return (
+        f"✅ Преподаватель подтвердил оплату: {package_text(payment.lessons, payment.amount, payment.currency)}.\n"
+        f"Дата следующей оплаты: {fmt_date(next_date)}"
+    )
 
 
 # =====================================================================
@@ -99,13 +118,40 @@ BROADCAST_PROMPT = (
     "Его получат все активные ученики. Форматирование сохранится."
 )
 
-ASK_PRICE = "💵 Введите новую стоимость абонемента в рублях, например <code>6000</code>"
+
+def ask_package() -> str:
+    return (
+        "📦 Введите пакет: <b>сколько занятий</b> и <b>сумма</b>, при желании валюта.\n"
+        "Например: <code>8 6000</code>, <code>2 1800</code>, <code>4 100 USD</code>, <code>2 25,50 €</code>\n"
+        f"Валюты: {currencies_hint()}"
+    )
+
+
+def ask_payment_package(student) -> str:
+    return (
+        f"✏️ Сколько занятий и на какую сумму оплатил(а) <b>{student.full_name}</b>?\n"
+        "Например: <code>2 1800</code> или <code>4 100 USD</code>.\n"
+        f"Без валюты — {student.currency} ({symbol(student.currency)}). Валюты: {currencies_hint()}"
+    )
+
+
+def currencies_hint() -> str:
+    return ", ".join(f"{c} {symbol(c)}" for c in settings.currency_list)
+
+
+def bad_package() -> str:
+    return (
+        "Не понял. Нужно: <b>занятий сумма [валюта]</b>, например <code>8 6000</code> "
+        f"или <code>4 100 USD</code>.\nВалюты: {currencies_hint()}"
+    )
+
+
+CHOOSE_CURRENCY = "💱 Выберите валюту для ученика:"
 ASK_DATE = (
-    "📅 Введите дату следующей оплаты: <code>28.12.2026</code> или <code>28.12</code>.\n"
-    "Чтобы убрать дату — отправьте <code>-</code>"
+    "📅 Введите дату следующей оплаты — дату последнего оплаченного занятия:\n"
+    "<code>28.12.2026</code> или <code>28.12</code>. Чтобы убрать дату — <code>-</code>"
 )
 ASK_NOTE = "📝 Введите заметку об ученике. Чтобы удалить — отправьте <code>-</code>"
-BAD_PRICE = "Не понял сумму. Введите число, например <code>6000</code>"
 BAD_DATE = "Не понял дату. Формат: <code>28.12.2026</code> или <code>28.12</code>"
 
 
@@ -142,9 +188,11 @@ def student_card(student) -> str:
         f"<b>{student.full_name}</b>{_handle(student.username)}",
         "",
         f"Статус: {STATUS_LABELS[student.status.value]}",
-        f"Стоимость: {student.price} ₽",
-        f"Следующая оплата: {fmt_date(student.next_payment_date)}",
+        f"Пакет: {package_text(student.lessons_per_package, student.price, student.currency)}",
+        f"Дата следующей оплаты: {fmt_date(student.next_payment_date)}",
     ]
+    if student.reminded_at:
+        lines.append(f"Последнее напоминание: {fmt_date(student.reminded_at.date())}")
     if student.note:
         lines.append(f"Заметка: {student.note}")
     if student.created_at:
@@ -156,8 +204,58 @@ def teacher_new_student(name: str, username: str | None) -> str:
     return f"🆕 Новый ученик зарегистрировался: <b>{name}</b>{_handle(username)}"
 
 
-def teacher_payment(name: str, username: str | None, amount: int) -> str:
-    return f"💰 <b>{name}</b>{_handle(username)} отметил(а) оплату: {amount} ₽"
+def teacher_payment(payment) -> str:
+    st = payment.student
+    return (
+        f"💰 <b>{st.full_name}</b>{_handle(st.username)} отметил(а) оплату.\n"
+        f"Обычный пакет: {package_text(payment.lessons, payment.amount, payment.currency)}"
+    )
+
+
+def payment_accepted(payment) -> str:
+    return (
+        f"✅ Оплата подтверждена: {package_text(payment.lessons, payment.amount, payment.currency)}"
+    )
+
+
+def ask_payment_date(student) -> str:
+    return (
+        f"📅 До какой даты оплачено у <b>{student.full_name}</b>?\n"
+        "Укажите дату последнего оплаченного занятия — она станет датой следующей оплаты.\n"
+        f"Сейчас: {fmt_date(student.next_payment_date)}"
+    )
+
+
+def payment_date_set(student) -> str:
+    return f"📅 Дата следующей оплаты: {fmt_date(student.next_payment_date)} — ученику отправлено подтверждение"
+
+
+def review_header(n: int) -> str:
+    return (
+        f"📋 <b>Ревью напоминаний</b> — подошла дата оплаты у {n} "
+        f"{plural(n, 'ученика', 'учеников', 'учеников')}.\n"
+        "Решите по каждому: напомнить, отметить оплату, перенести дату или пропустить."
+    )
+
+
+def review_item(student, today: date) -> str:
+    d = student.next_payment_date
+    when = (
+        "сегодня" if d == today else ("просрочено с " + fmt_date(d) if d < today else fmt_date(d))
+    )
+    lines = [
+        f"🔔 <b>{student.full_name}</b>{_handle(student.username)}",
+        f"Последнее оплаченное занятие: {fmt_date(d)} ({when})",
+        f"Пакет: {package_text(student.lessons_per_package, student.price, student.currency)}",
+    ]
+    if student.reminded_at:
+        lines.append(f"Напоминали: {fmt_date(student.reminded_at.date())}")
+    return "\n".join(lines)
+
+
+REVIEW_SENT = "🔔 Напоминание отправлено"
+REVIEW_SKIPPED = "⏭ Пропущено — ученик останется в «💰 Оплаты», пока не сменится дата"
+REVIEW_FAILED = "⚠️ Не доставлено — ученик заблокировал бота?"
 
 
 def upcoming(students: list) -> str:
@@ -173,7 +271,8 @@ def upcoming(students: list) -> str:
             if (s.next_payment_date - today).days <= 3
             else "⚪️"
         )
-        lines.append(f"{mark} {fmt_date(s.next_payment_date)} — {s.full_name}, {s.price} ₽")
+        pkg = package_text(s.lessons_per_package, s.price, s.currency)
+        lines.append(f"{mark} {fmt_date(s.next_payment_date)} — {s.full_name}, {pkg}")
     return "\n".join(lines)
 
 

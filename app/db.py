@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -5,6 +6,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.config import settings
+
+# SQLite хранит Numeric без нативного Decimal; суммы у нас с 2 знаками — точности хватает
+warnings.filterwarnings("ignore", message=r".*does \*not\* support Decimal objects natively")
 
 
 def _engine_kwargs(url: str) -> dict:

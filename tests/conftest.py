@@ -9,7 +9,6 @@ os.environ.update(
     TEACHER_IDS=f"[{TEACHER_ID}]",
     DATABASE_URL=f"sqlite+aiosqlite:///{_TMP}/test.db",
     DEFAULT_PRICE="6000",
-    PAYMENT_PERIOD_DAYS="28",
     PAYMENT_DEADLINE_HOURS="24",
     BROADCAST_DELAY_SECONDS="0",
 )

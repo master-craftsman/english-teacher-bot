@@ -5,7 +5,7 @@ import contextlib
 import math
 import os
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from aiogram import Bot, F, Router
@@ -20,30 +20,42 @@ from app import texts
 from app.bot.filters import IsTeacher
 from app.bot.keyboards import (
     Confirm,
+    PayAction,
+    PayDate,
+    Review,
+    SetCurrency,
     StudentCard,
     StudentList,
     TeacherAction,
     cancel_kb,
     confirm_kb,
+    currency_kb,
+    payment_confirm_kb,
+    payment_date_kb,
+    review_kb,
     student_card_kb,
     students_list_kb,
     teacher_menu_kb,
-    teacher_payment_kb,
 )
+from app.config import settings
 from app.models import Broadcast, Payment, Student, StudentStatus
 from app.services import notify
 from app.services.backup import sqlite_backup, sqlite_path
+from app.services.money import parse_package
+from app.services.review import today_local
 from app.services.students import (
     active_students,
     approve_student,
     confirm_payment,
     count_by_status,
+    date_suggestions,
+    due_students,
     list_students,
     parse_date,
-    parse_price,
     pending_payments,
     record_payment_by_teacher,
     reject_payment,
+    set_payment_date,
     upcoming_payments,
 )
 
@@ -65,9 +77,14 @@ NOT_MENU = ~F.text.in_(MENU_BUTTONS)
 
 
 class EditStudent(StatesGroup):
-    price = State()
+    package = State()
     date = State()
     note = State()
+
+
+class PaymentForm(StatesGroup):
+    package = State()  # своя сумма/занятия
+    date = State()  # своя дата следующей оплаты
 
 
 class BroadcastForm(StatesGroup):
@@ -140,8 +157,11 @@ async def students_page(
     await callback.answer()
 
 
-ASK = {"price": (EditStudent.price, texts.ASK_PRICE), "date": (EditStudent.date, texts.ASK_DATE),
-       "note": (EditStudent.note, texts.ASK_NOTE)}  # fmt: skip
+ASK = {
+    "package": (EditStudent.package, texts.ask_package),
+    "date": (EditStudent.date, lambda: texts.ASK_DATE),
+    "note": (EditStudent.note, lambda: texts.ASK_NOTE),
+}
 
 
 @router.callback_query(StudentCard.filter())
@@ -174,18 +194,21 @@ async def student_card(
             await notify.notify_approved(bot, student)
             toast = "♻️ Ученик снова активен"
         case "remind":
-            ok = await notify.send_reminder(bot, student)
-            toast = "🔔 Напоминание отправлено" if ok else "⚠️ Не доставлено"
+            ok = await _remind(bot, session, student)
+            toast = texts.REVIEW_SENT if ok else texts.REVIEW_FAILED
         case "paid":
-            await record_payment_by_teacher(session, student)
-            await session.commit()
-            await notify.notify_payment_confirmed(bot, student)
-            toast = f"✅ Оплата записана, следующая: {texts.fmt_date(student.next_payment_date)}"
-        case "price" | "date" | "note":
+            await _start_teacher_payment(callback.message, session, student)
+            await callback.answer()
+            return
+        case "currency":
+            await _edit(callback, texts.CHOOSE_CURRENCY, currency_kb(student))
+            await callback.answer()
+            return
+        case "package" | "date" | "note":
             new_state, prompt = ASK[callback_data.action]
             await state.set_state(new_state)
             await state.update_data(student_id=student.id)
-            await callback.message.answer(prompt, reply_markup=cancel_kb())
+            await callback.message.answer(prompt(), reply_markup=cancel_kb())
             await callback.answer()
             return
 
@@ -206,15 +229,31 @@ async def _save_and_show(
     await message.answer(texts.student_card(student), reply_markup=student_card_kb(student))
 
 
-@router.message(EditStudent.price, F.text, NOT_MENU)
-async def set_price(message: Message, state: FSMContext, session: AsyncSession) -> None:
-    price = parse_price(message.text)
-    if price is None:
-        await message.answer(texts.BAD_PRICE, reply_markup=cancel_kb())
+@router.message(EditStudent.package, F.text, NOT_MENU)
+async def set_package(message: Message, state: FSMContext, session: AsyncSession) -> None:
+    parsed = parse_package(message.text, settings.currency_list)
+    if parsed is None:
+        await message.answer(texts.bad_package(), reply_markup=cancel_kb())
         return
     if student := await _student_from_state(state, session):
-        student.price = price
+        student.lessons_per_package, student.price, currency = parsed
+        if currency:
+            student.currency = currency
         await _save_and_show(message, state, session, student)
+
+
+@router.callback_query(SetCurrency.filter())
+async def set_currency(
+    callback: CallbackQuery, callback_data: SetCurrency, session: AsyncSession
+) -> None:
+    student = await session.get(Student, callback_data.id)
+    if not student or callback_data.code not in settings.currency_list:
+        await callback.answer(texts.NOT_FOUND, show_alert=True)
+        return
+    student.currency = callback_data.code
+    await session.commit()
+    await _edit(callback, texts.student_card(student), student_card_kb(student))
+    await callback.answer(f"Валюта: {callback_data.code}")
 
 
 @router.message(EditStudent.date, F.text, NOT_MENU)
@@ -240,6 +279,31 @@ async def set_note(message: Message, state: FSMContext, session: AsyncSession) -
 # ---------- оплаты ----------
 
 
+async def _remind(bot: Bot, session: AsyncSession, student: Student) -> bool:
+    ok = await notify.send_reminder(bot, student)
+    if ok:
+        student.reminded_at = datetime.now(UTC)
+        await session.commit()
+    return ok
+
+
+async def _start_teacher_payment(message: Message, session: AsyncSession, student: Student) -> None:
+    """Учитель сам отмечает оплату: создаём запись и спрашиваем, какой пакет оплачен."""
+    payment = await record_payment_by_teacher(session, student)
+    await session.commit()
+    await message.answer(texts.teacher_payment(payment), reply_markup=payment_confirm_kb(payment))
+
+
+async def _ask_date(message: Message, payment: Payment, header: str, edit: bool) -> None:
+    text = f"{header}\n\n{texts.ask_payment_date(payment.student)}"
+    kb = payment_date_kb(payment.id, date_suggestions(payment.student, today_local()))
+    if edit:
+        with contextlib.suppress(TelegramBadRequest):
+            await message.edit_text(text, reply_markup=kb)
+    else:
+        await message.answer(text, reply_markup=kb)
+
+
 @router.message(F.text == texts.BTN_PAYMENTS)
 async def payments(message: Message, state: FSMContext, session: AsyncSession) -> None:
     await state.clear()
@@ -247,46 +311,166 @@ async def payments(message: Message, state: FSMContext, session: AsyncSession) -
     if not pending:
         await message.answer(texts.NO_PENDING_PAYMENTS)
     for p in pending:
-        text = texts.teacher_payment(p.student.full_name, p.student.username, p.amount)
-        await message.answer(text, reply_markup=teacher_payment_kb(p.id))
+        await message.answer(texts.teacher_payment(p), reply_markup=payment_confirm_kb(p))
+
+    today = today_local()
+    for student in await due_students(session, today + timedelta(days=settings.review_days_before)):
+        await message.answer(texts.review_item(student, today), reply_markup=review_kb(student))
     await message.answer(texts.upcoming(await upcoming_payments(session)))
 
 
 @router.callback_query(TeacherAction.filter())
-async def notification_action(
+async def new_student_action(
     callback: CallbackQuery, callback_data: TeacherAction, session: AsyncSession, bot: Bot
 ) -> None:
-    """Кнопки под уведомлениями: новый ученик / ученик отметил оплату."""
-    if callback_data.action in ("approve", "block"):
-        student = await session.get(Student, callback_data.id)
-        if not student:
-            await callback.answer(texts.NOT_FOUND, show_alert=True)
-            return
-        if callback_data.action == "approve":
-            if approve_student(student):
-                await session.commit()
-                await notify.notify_approved(bot, student)
-            result = "✅ Ученик подтверждён"
-        else:
-            student.status = StudentStatus.blocked
+    """Кнопки под уведомлением о новом ученике."""
+    student = await session.get(Student, callback_data.id)
+    if not student:
+        await callback.answer(texts.NOT_FOUND, show_alert=True)
+        return
+    if callback_data.action == "approve":
+        if approve_student(student):
             await session.commit()
-            result = "🚫 Ученик отклонён"
+            await notify.notify_approved(bot, student)
+        result = "✅ Ученик подтверждён — задайте ему пакет и дату оплаты в «👥 Ученики»"
     else:
-        payment = await session.get(Payment, callback_data.id)
-        if not payment:
-            await callback.answer("Оплата не найдена", show_alert=True)
-            return
-        if callback_data.action == "confirm":
-            if confirm_payment(payment, payment.student):
-                await session.commit()
-                await notify.notify_payment_confirmed(bot, payment.student)
-            result = f"✅ Оплата подтверждена, следующая: {texts.fmt_date(payment.paid_until)}"
-        else:
+        student.status = StudentStatus.blocked
+        await session.commit()
+        result = "🚫 Ученик отклонён"
+    await _edit(callback, f"{callback.message.html_text}\n\n<i>{result}</i>")
+    await callback.answer()
+
+
+@router.callback_query(PayAction.filter())
+async def payment_action(
+    callback: CallbackQuery, callback_data: PayAction, session: AsyncSession, state: FSMContext
+) -> None:
+    payment = await session.get(Payment, callback_data.id)
+    if not payment:
+        await callback.answer("Оплата не найдена", show_alert=True)
+        return
+    match callback_data.action:
+        case "std":
+            confirm_payment(payment)
+            await session.commit()
+            await _ask_date(callback.message, payment, texts.payment_accepted(payment), edit=True)
+        case "custom":
+            await state.set_state(PaymentForm.package)
+            await state.update_data(payment_id=payment.id)
+            await callback.message.answer(
+                texts.ask_payment_package(payment.student), reply_markup=cancel_kb()
+            )
+        case "reject":
             reject_payment(payment)
             await session.commit()
-            result = "❌ Оплата отклонена"
+            await _edit(callback, f"{callback.message.html_text}\n\n<i>❌ Оплата отклонена</i>")
+    await callback.answer()
 
-    await _edit(callback, f"{callback.message.html_text}\n\n<i>{result}</i>")
+
+@router.message(PaymentForm.package, F.text, NOT_MENU)
+async def payment_custom_package(
+    message: Message, state: FSMContext, session: AsyncSession
+) -> None:
+    parsed = parse_package(message.text, settings.currency_list)
+    if parsed is None:
+        await message.answer(texts.bad_package(), reply_markup=cancel_kb())
+        return
+    payment = await session.get(Payment, (await state.get_data()).get("payment_id", 0))
+    await state.clear()
+    if not payment:
+        await message.answer("Оплата не найдена")
+        return
+    lessons, amount, currency = parsed
+    confirm_payment(payment, lessons=lessons, amount=amount, currency=currency or payment.currency)
+    await session.commit()
+    await _ask_date(message, payment, texts.payment_accepted(payment), edit=False)
+
+
+async def _finish_payment(
+    message: Message, session: AsyncSession, bot: Bot, payment: Payment, new_date, edit: bool
+) -> None:
+    set_payment_date(payment, payment.student, new_date)
+    await session.commit()
+    await notify.notify_payment_confirmed(bot, payment.student, payment)
+    text = f"{texts.payment_accepted(payment)}\n{texts.payment_date_set(payment.student)}"
+    if edit:
+        with contextlib.suppress(TelegramBadRequest):
+            await message.edit_text(text)
+    else:
+        await message.answer(text)
+
+
+@router.callback_query(PayDate.filter())
+async def payment_date_choice(
+    callback: CallbackQuery,
+    callback_data: PayDate,
+    session: AsyncSession,
+    bot: Bot,
+    state: FSMContext,
+) -> None:
+    payment = await session.get(Payment, callback_data.id)
+    if not payment:
+        await callback.answer("Оплата не найдена", show_alert=True)
+        return
+    if callback_data.days == -1:
+        await state.set_state(PaymentForm.date)
+        await state.update_data(payment_id=payment.id)
+        await callback.message.answer(texts.ASK_DATE, reply_markup=cancel_kb())
+        await callback.answer()
+        return
+    new_date = None
+    if callback_data.days > 0:
+        base = payment.student.next_payment_date or today_local()
+        new_date = base + timedelta(days=callback_data.days)
+    await _finish_payment(callback.message, session, bot, payment, new_date, edit=True)
+    await callback.answer()
+
+
+@router.message(PaymentForm.date, F.text, NOT_MENU)
+async def payment_custom_date(
+    message: Message, state: FSMContext, session: AsyncSession, bot: Bot
+) -> None:
+    value = message.text.strip()
+    new_date = parse_date(value)
+    if new_date is None:
+        await message.answer(texts.BAD_DATE, reply_markup=cancel_kb())
+        return
+    payment = await session.get(Payment, (await state.get_data()).get("payment_id", 0))
+    await state.clear()
+    if payment:
+        await _finish_payment(message, session, bot, payment, new_date, edit=False)
+
+
+# ---------- ревью напоминаний ----------
+
+
+@router.callback_query(Review.filter())
+async def review_action(
+    callback: CallbackQuery,
+    callback_data: Review,
+    session: AsyncSession,
+    bot: Bot,
+    state: FSMContext,
+) -> None:
+    student = await session.get(Student, callback_data.id)
+    if not student:
+        await callback.answer(texts.NOT_FOUND, show_alert=True)
+        return
+    header = callback.message.html_text
+    match callback_data.action:
+        case "send":
+            ok = await _remind(bot, session, student)
+            await _edit(
+                callback, f"{header}\n\n<i>{texts.REVIEW_SENT if ok else texts.REVIEW_FAILED}</i>"
+            )
+        case "skip":
+            await _edit(callback, f"{header}\n\n<i>{texts.REVIEW_SKIPPED}</i>")
+        case "paid":
+            await _start_teacher_payment(callback.message, session, student)
+        case "date":
+            await state.set_state(EditStudent.date)
+            await state.update_data(student_id=student.id)
+            await callback.message.answer(texts.ASK_DATE, reply_markup=cancel_kb())
     await callback.answer()
 
 
