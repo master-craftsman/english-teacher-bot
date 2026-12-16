@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -30,7 +31,17 @@ async def register_student(
         status=StudentStatus.pending,
     )
     session.add(student)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        # Параллельный /start того же пользователя успел создать запись первым
+        # (например, несколько /start накопились, пока бот был offline).
+        # Регистрация — первая запись в этой сессии, поэтому откат ничего лишнего не теряет.
+        await session.rollback()
+        existing = await get_student_by_tg(session, tg_id)
+        if existing is None:
+            raise
+        return existing, False
     return student, True
 
 

@@ -172,3 +172,29 @@ async def test_students_list_pagination(bot, session):
     await session.commit()
     await feed(bot, callback_update(bot, TEACHER_ID, StudentList(status="active", page=1).pack()))
     assert "стр. 2/2" in texts_to(bot, TEACHER_ID)[-1]
+
+
+async def test_parallel_start_does_not_crash(bot, session):
+    """Несколько /start подряд (например, накопились, пока бот был offline) обрабатываются параллельно."""
+    import asyncio
+
+    from sqlalchemy import func, select
+
+    updates = [message_update(bot, STUDENT, "/start", "Anna") for _ in range(5)]
+    results = await asyncio.gather(*(feed(bot, u) for u in updates), return_exceptions=True)
+    assert not [r for r in results if isinstance(r, Exception)]
+    assert await session.scalar(select(func.count()).select_from(Student)) == 1
+    assert sum("Новый ученик" in t for t in texts_to(bot, TEACHER_ID)) == 1
+
+
+async def test_parallel_paid_taps_create_one_payment(bot, session):
+    import asyncio
+
+    from sqlalchemy import func, select
+
+    session.add(Student(tg_id=STUDENT, full_name="Anna", status=StudentStatus.active, price=6000))
+    await session.commit()
+    taps = [callback_update(bot, STUDENT, "paid", "Anna") for _ in range(4)]
+    await asyncio.gather(*(feed(bot, u) for u in taps))
+    assert await session.scalar(select(func.count()).select_from(Payment)) == 1
+    assert sum("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID)) == 1
