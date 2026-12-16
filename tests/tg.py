@@ -83,6 +83,13 @@ def photo_update(bot: Bot, uid: int, caption: str | None = None, name: str = "Us
     return Update.model_validate({"update_id": next(_ids), "message": msg}, context={"bot": bot})
 
 
+def document_update(bot: Bot, uid: int, mime: str, name: str = "User") -> Update:
+    msg = _message(uid, name, "")
+    del msg["text"]
+    msg["document"] = {"file_id": "d", "file_unique_id": "du", "mime_type": mime, "file_name": "f"}
+    return Update.model_validate({"update_id": next(_ids), "message": msg}, context={"bot": bot})
+
+
 def message_update(bot: Bot, uid: int, text: str, name: str = "User") -> Update:
     return Update.model_validate(
         {"update_id": next(_ids), "message": _message(uid, name, text)}, context={"bot": bot}

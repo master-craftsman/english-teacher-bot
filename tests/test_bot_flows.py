@@ -22,6 +22,7 @@ from app.models import Broadcast, Payment, PaymentStatus, Student, StudentStatus
 from tests.conftest import TEACHER_ID
 from tests.tg import (
     callback_update,
+    document_update,
     make_bot,
     message_update,
     photo_update,
@@ -84,10 +85,12 @@ async def test_full_student_and_teacher_flow(bot, session):
     assert not any("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID))  # ждём чек
     await feed(bot, photo_update(bot, STUDENT, "перевод по СБП", "Anna"))
     assert texts.PAYMENT_REPORTED_WITH_RECEIPT in texts_to(bot, STUDENT)
-    receipts = [r for r in sent_to(bot, TEACHER_ID) if isinstance(r, CopyMessage)]
-    assert len(receipts) == 1
-    assert receipts[0].from_chat_id == STUDENT and receipts[0].reply_markup is not None
-    assert "Чек прикреплён" in receipts[0].caption and "перевод по СБП" in receipts[0].caption
+    # учителю: копия чека как есть (с подписью ученика) и под ней инфо с кнопками
+    to_teacher = sent_to(bot, TEACHER_ID)
+    copies = [i for i, r in enumerate(to_teacher) if isinstance(r, CopyMessage)]
+    assert len(copies) == 1 and to_teacher[copies[0]].from_chat_id == STUDENT
+    info = to_teacher[copies[0] + 1]
+    assert "Чек — сообщением выше" in info.text and info.reply_markup is not None
 
     # 6. учитель подтверждает «как обычно» → бот спрашивает дату → +4 недели от прежней
     from sqlalchemy import select
@@ -368,3 +371,30 @@ async def test_confirm_from_receipt_asks_date_in_new_message(bot, session):
     assert any("До какой даты оплачено" in t for t in texts_to(bot, TEACHER_ID))
     await feed(bot, callback_update(bot, TEACHER_ID, PayDate(id=payment.id, days=14).pack()))
     assert (await get_student(session)).next_payment_date == date(2026, 12, 31)
+
+
+async def test_receipt_formats_pdf_and_link(bot, session):
+    from sqlalchemy import select
+
+    await _active(session)
+    # PDF без нажатия «Оплачено» — принимается
+    await feed(bot, document_update(bot, STUDENT, "application/pdf", "Anna"))
+    assert texts.PAYMENT_REPORTED_WITH_RECEIPT in texts_to(bot, STUDENT)
+    payment = await session.scalar(select(Payment))
+    assert payment.receipt_message_id
+
+    # ссылка вне «Оплачено» — не считается чеком; после «Оплачено» — считается
+    before = len(bot.session.requests)
+    await feed(bot, message_update(bot, STUDENT, "https://bank.example/receipt/123", "Anna"))
+    assert not [r for r in bot.session.requests[before:] if isinstance(r, CopyMessage)]
+    await feed(bot, callback_update(bot, STUDENT, "paid", "Anna"))
+    await feed(bot, message_update(bot, STUDENT, "вот чек https://bank.example/r/1", "Anna"))
+    assert [r for r in bot.session.requests[before:] if isinstance(r, CopyMessage)]
+
+
+async def test_unsupported_file_is_not_a_receipt(bot, session):
+    await _active(session)
+    await feed(bot, callback_update(bot, STUDENT, "paid", "Anna"))
+    await feed(bot, document_update(bot, STUDENT, "application/zip", "Anna"))
+    assert texts.RECEIPT_EXPECTED in texts_to(bot, STUDENT)
+    assert not any(isinstance(r, CopyMessage) for r in bot.session.requests)

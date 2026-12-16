@@ -45,10 +45,10 @@ APPROVED = (
 PAYMENT_REPORTED = "Спасибо!\n\nСообщение об оплате отправлено преподавателю."
 PAYMENT_REPORTED_WITH_RECEIPT = "Спасибо!\n\nСообщение об оплате и чек отправлены преподавателю."
 ASK_RECEIPT = (
-    "📎 Прикрепите, пожалуйста, <b>чек или скриншот оплаты</b> — фото или файл прямо сюда.\n"
-    "Я перешлю его преподавателю."
+    "📎 Пришлите, пожалуйста, <b>чек об оплате</b> прямо сюда: фото/скриншот, PDF "
+    "или ссылку на чек.\nЯ перешлю его преподавателю."
 )
-RECEIPT_EXPECTED = "Пришлите чек фото или файлом — или нажмите «Отправить без чека»."
+RECEIPT_EXPECTED = "Пришлите чек фото, PDF-файлом или ссылкой — или нажмите «Отправить без чека»."
 NO_RECEIPT_BUTTON = "Отправить без чека"
 PAYMENT_ALREADY_REPORTED = (
     "Оплата уже отмечена — ждём подтверждения преподавателя. Чек можно прислать сюда."
@@ -233,17 +233,19 @@ def teacher_new_student(name: str, username: str | None) -> str:
     return f"🆕 Новый ученик зарегистрировался: <b>{name}</b>{_handle(username)}"
 
 
-def teacher_payment(payment, caption: str | None = None) -> str:
+def teacher_payment(payment, receipt_forwarded: bool = False) -> str:
     st = payment.student
-    receipt = "🧾 Чек прикреплён" if payment.receipt_message_id else "🧾 Без чека"
-    text = (
+    if receipt_forwarded:
+        receipt = "🧾 Чек — сообщением выше"
+    elif payment.receipt_message_id:
+        receipt = "🧾 Чек был, но переслать не удалось (ученик удалил сообщение?)"
+    else:
+        receipt = "🧾 Без чека"
+    return (
         f"💰 <b>{st.full_name}</b>{_handle(st.username)} отметил(а) оплату.\n"
         f"Обычный пакет: {package_text(payment.lessons, payment.amount, payment.currency)}\n"
         f"{receipt}"
     )
-    if caption:
-        text += f"\nПодпись ученика: {caption}"
-    return text
 
 
 PAYMENT_ALREADY_HANDLED = "Эта оплата уже обработана"

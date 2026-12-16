@@ -322,10 +322,7 @@ async def payments(message: Message, state: FSMContext, session: AsyncSession, b
     if not pending:
         await message.answer(texts.NO_PENDING_PAYMENTS)
     for p in pending:
-        text = texts.teacher_payment(p)
-        if p.receipt_message_id and await notify.send_receipt(bot, message.chat.id, p, text):
-            continue
-        await message.answer(text, reply_markup=payment_confirm_kb(p))
+        await notify.send_payment_to_teacher(bot, message.chat.id, p)
 
     today = today_local()
     for student in await due_students(session, today + timedelta(days=settings.review_days_before)):

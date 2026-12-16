@@ -47,30 +47,25 @@ async def notify_teachers_new_student(bot: Bot, student: Student) -> None:
         await safe_send(bot, tid, text, reply_markup=teacher_student_kb(student.id))
 
 
-async def notify_teachers_payment(bot: Bot, payment: Payment, caption: str | None = None) -> None:
-    """Учителю: «ученик отметил оплату» + кнопки. Если есть чек — копия чека с этой подписью."""
-    text = texts.teacher_payment(payment, caption)
-    kb = payment_confirm_kb(payment)
+async def notify_teachers_payment(bot: Bot, payment: Payment) -> None:
+    """Учителю: копия чека ученика (если есть) и под ней «кто, какой пакет» с кнопками."""
     for tid in settings.teacher_ids:
-        if payment.receipt_message_id and await send_receipt(bot, tid, payment, text):
-            continue
-        await safe_send(bot, tid, text, reply_markup=kb)
+        await send_payment_to_teacher(bot, tid, payment)
 
 
-async def send_receipt(bot: Bot, chat_id: int, payment: Payment, caption: str) -> bool:
-    """Копия чека ученика учителю, с подписью и кнопками подтверждения."""
-    try:
-        await bot.copy_message(
-            chat_id,
-            from_chat_id=payment.student.tg_id,
-            message_id=payment.receipt_message_id,
-            caption=caption,
-            reply_markup=payment_confirm_kb(payment),
-        )
-        return True
-    except TelegramAPIError as e:
-        log.warning("Не удалось переслать чек оплаты #%s: %s", payment.id, e)
-        return False
+async def send_payment_to_teacher(bot: Bot, chat_id: int, payment: Payment) -> bool:
+    """Чек пересылается как есть (фото, PDF или ссылка) — в базе хранится только номер сообщения."""
+    has_receipt = False
+    if payment.receipt_message_id:
+        try:
+            await bot.copy_message(
+                chat_id, from_chat_id=payment.student.tg_id, message_id=payment.receipt_message_id
+            )
+            has_receipt = True
+        except TelegramAPIError as e:  # ученик удалил сообщение/чат
+            log.warning("Не удалось переслать чек оплаты #%s: %s", payment.id, e)
+    text = texts.teacher_payment(payment, receipt_forwarded=has_receipt)
+    return await safe_send(bot, chat_id, text, reply_markup=payment_confirm_kb(payment))
 
 
 async def notify_payment_rejected(bot: Bot, payment: Payment) -> bool:

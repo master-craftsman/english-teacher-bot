@@ -1,4 +1,6 @@
-"""Ученик: регистрация, «Моя оплата», «Оплачено» + чек."""
+"""Ученик: регистрация, «Моя оплата», «Оплачено» + чек (фото, PDF или ссылка)."""
+
+import re
 
 from aiogram import Bot, F, Router
 from aiogram.filters import CommandStart
@@ -15,8 +17,19 @@ from app.services.students import get_student_by_tg, register_student, report_pa
 
 router = Router(name="student")
 
-# Чем можно прислать чек
-RECEIPT = F.photo | F.document
+# Чек: фото, PDF или картинка файлом. Ссылка на чек — текстом после «Оплачено».
+RECEIPT_MIME = {"application/pdf"}
+RECEIPT = (
+    F.photo | F.document.mime_type.in_(RECEIPT_MIME) | F.document.mime_type.startswith("image/")
+)
+LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+def has_link(message: Message) -> bool:
+    entities = message.entities or []
+    if any(e.type in ("url", "text_link") for e in entities):
+        return True
+    return bool(message.text and LINK_RE.search(message.text))
 
 
 class ReceiptForm(StatesGroup):
@@ -99,8 +112,10 @@ async def paid_without_receipt(
 
 
 @router.message(RECEIPT)
+@router.message(ReceiptForm.waiting, F.text, has_link)
 async def receipt(message: Message, session: AsyncSession, bot: Bot, state: FSMContext) -> None:
-    """Чек — после «Оплачено» или просто фото/файл от ученика: считаем это отметкой об оплате."""
+    """Чек после «Оплачено» (фото, PDF, ссылка) — или фото/PDF без нажатия кнопки:
+    считаем это отметкой об оплате. Сам чек не сохраняем — пересылаем учителю."""
     student = await _active_student(session, message.from_user.id)
     if not student:
         return
@@ -109,7 +124,7 @@ async def receipt(message: Message, session: AsyncSession, bot: Bot, state: FSMC
     await session.commit()
     await state.clear()
     await message.answer(texts.PAYMENT_REPORTED_WITH_RECEIPT)
-    await notify.notify_teachers_payment(bot, payment, caption=message.caption)
+    await notify.notify_teachers_payment(bot, payment)
 
 
 @router.message(ReceiptForm.waiting)
