@@ -30,9 +30,12 @@ git push ──► GitHub: main ──CI ✅──► production ──(раз �
 1. Создайте репозиторий (лучше **приватный**) и запушьте код:
 
    ```bash
-   git remote add origin https://github.com/<вы>/english-teacher-bot.git
+   git remote add origin git@github.com:<вы>/english-teacher-bot.git
    git push -u origin main
    ```
+
+   Адрес — SSH (`git@github.com:…`): по HTTPS GitHub не принимает пароль, нужен токен.
+   Проверить, что SSH-ключ привязан к GitHub: `ssh -T git@github.com`.
 
 2. Дождитесь зелёного прогона во вкладке **Actions** — появится ветка `production`.
    Если job `release` упал с 403: Settings → Actions → General → Workflow permissions →
@@ -75,6 +78,8 @@ if [[ ! -d .git ]]; then R="${GIT_ADDRESS#https://}"; [[ -n "${ACCESS_TOKEN:-}" 
 (переустанавливать сервер не нужно, `.env` не затрагивается), дальше просто запускает `start.sh`.
 
 > Токен сохраняется в `.git/config` на сервере — поэтому он только на чтение и только к одному репозиторию.
+> Сервер ходит в GitHub по HTTPS с токеном, а не по SSH: в панели есть готовые поля для токена,
+> а SSH потребовал бы класть приватный ключ и `known_hosts` на сервер вручную.
 
 ## 3. Переменные окружения
 
