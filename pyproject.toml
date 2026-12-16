@@ -1,7 +1,7 @@
 [project]
 name = "english-teacher-bot"
 version = "0.1.0"
-description = "Telegram-бот для учителя английского: учёт учеников и оплат + админ-кабинет"
+description = "Telegram-бот для учителя английского: учёт учеников и оплат, кабинет учителя в боте"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,8 +15,6 @@ dependencies = [
     "alembic>=1.14",
     "aiogram>=3.15",
     "pydantic-settings>=2.6",
-    "sqladmin[full]>=0.20",
-    "python-multipart>=0.0.18",
 ]
 
 [dependency-groups]
@@ -34,5 +32,3 @@ asyncio_default_fixture_loop_scope = "function"
 line-length = 100
 target-version = "py311"
 
-[tool.ruff.lint.per-file-ignores]
-"app/admin/views.py" = ["RUF012"]  # конфигурация sqladmin задаётся атрибутами класса

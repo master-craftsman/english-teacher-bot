@@ -1,8 +1,8 @@
-"""Бизнес-логика без зависимости от Telegram — используется и ботом, и админкой."""
+"""Бизнес-логика без зависимости от Telegram — используется хендлерами ученика и учителя."""
 
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -82,3 +82,78 @@ def reject_payment(payment: Payment) -> bool:
         return False
     payment.status = PaymentStatus.rejected
     return True
+
+
+# ---------- выборки для учителя ----------
+
+
+async def count_by_status(session: AsyncSession) -> dict[StudentStatus, int]:
+    rows = await session.execute(select(Student.status, func.count()).group_by(Student.status))
+    counts = {status: 0 for status in StudentStatus}
+    counts.update({status: n for status, n in rows.all()})
+    return counts
+
+
+async def list_students(
+    session: AsyncSession, status: StudentStatus, offset: int = 0, limit: int = 8
+) -> list[Student]:
+    query = select(Student).where(Student.status == status)
+    if status == StudentStatus.active:
+        # сначала те, у кого оплата раньше; без даты — в конце
+        query = query.order_by(Student.next_payment_date.is_(None), Student.next_payment_date)
+    else:
+        query = query.order_by(Student.created_at.desc())
+    result = await session.scalars(query.order_by(Student.id).offset(offset).limit(limit))
+    return list(result)
+
+
+async def pending_payments(session: AsyncSession) -> list[Payment]:
+    result = await session.scalars(
+        select(Payment).where(Payment.status == PaymentStatus.pending).order_by(Payment.created_at)
+    )
+    return list(result)
+
+
+async def upcoming_payments(session: AsyncSession, limit: int = 10) -> list[Student]:
+    result = await session.scalars(
+        select(Student)
+        .where(Student.status == StudentStatus.active, Student.next_payment_date.is_not(None))
+        .order_by(Student.next_payment_date)
+        .limit(limit)
+    )
+    return list(result)
+
+
+async def record_payment_by_teacher(session: AsyncSession, student: Student) -> Payment:
+    """Учитель сам отмечает, что деньги пришли (ученик мог не нажать «Оплачено»)."""
+    payment, _ = await report_payment(session, student)
+    confirm_payment(payment, student)
+    return payment
+
+
+# ---------- разбор ввода учителя ----------
+
+
+def parse_price(text: str) -> int | None:
+    digits = text.replace(" ", "").replace("₽", "").replace("р", "").strip()
+    if digits.isdigit() and 0 < int(digits) <= 1_000_000:
+        return int(digits)
+    return None
+
+
+def parse_date(text: str, today: date | None = None) -> date | None:
+    """«28.12.2026», «28.12.26», «28.12» (текущий год), «2026-12-28»."""
+    text = text.strip()
+    today = today or date.today()
+    for fmt in ("%d.%m.%Y", "%d.%m.%y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            pass
+    parts = text.split(".")
+    if len(parts) == 2 and all(part.isdigit() for part in parts):
+        try:
+            return date(today.year, int(parts[1]), int(parts[0]))
+        except ValueError:
+            return None
+    return None

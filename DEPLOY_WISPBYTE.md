@@ -19,7 +19,7 @@ git push ──► GitHub: main ──CI ✅──► production ──(раз �
 |---|---|
 | Нет баз данных (Premium) | **SQLite** — файл `data/bot.db` на диске сервера, git его не трогает |
 | Нет HTTPS/домена | Бот работает в режиме **polling** |
-| Один порт | Админка и бот — один процесс; порт берётся из `SERVER_PORT` панели |
+| Нет HTTPS для веб-админки | Кабинет учителя — прямо в боте, наружу ничего не открыто, кроме `/health` |
 | Своего Docker нет | `start.sh`: uv ставит зависимости по `uv.lock`, затем `main.py` |
 | 1 ГБ диска | На диске ~170 МБ (`.venv` + uv), кэш uv отключён |
 
@@ -92,9 +92,6 @@ TEACHER_IDS=[ваш_telegram_id]
 
 DATABASE_URL=sqlite+aiosqlite:///data/bot.db
 
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=длинный-сложный-пароль
-SECRET_KEY=случайная-строка-32+-символа
 SCHOOL_TITLE=English with Lola
 
 DEFAULT_PRICE=6000
@@ -106,8 +103,7 @@ UPDATE_INTERVAL=60
 ```
 
 - `APP_PORT` **не задавайте** — порт подставится из вкладки **Ports** (`SERVER_PORT`).
-- Свой Telegram ID — у [@userinfobot](https://t.me/userinfobot).
-- `SECRET_KEY` — например, `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- `TEACHER_IDS` — ваш Telegram ID (узнать у [@userinfobot](https://t.me/userinfobot)); у этих людей бот откроет кабинет учителя.
 - Полный список переменных — в [`.env.example`](.env.example).
 - Изменения `.env` применяются при следующем старте (Restart).
 
@@ -124,20 +120,16 @@ Running upgrade  -> 0001, initial: students, payments, broadcasts
 Uvicorn running on http://0.0.0.0:<порт>
 ```
 
-Проверьте: напишите боту `/start` — вам (учителю) придёт уведомление о новом ученике.
+Проверьте: напишите боту `/start` со своего аккаунта — откроется кабинет учителя.
+С другого аккаунта `/start` — это регистрация ученика, вам придёт уведомление.
 
-## 5. Админ-кабинет
+## 5. Кабинет учителя
 
-IP и порт — вкладка **Ports**:
+Всё управление — в самом боте: **👥 Ученики**, **💰 Оплаты**, **📣 Рассылка**, **🔔 Напомнить всем**,
+**💾 Бэкап** (подробнее — в README). Веб-админки нет, поэтому открывать в браузере ничего не нужно.
 
-```
-http://<IP>:<порт>/admin
-```
-
-Какая версия сейчас на сервере: `http://<IP>:<порт>/health` → `{"status":"ok","version":"a1b2c3d"}`.
-
-⚠️ Соединение без HTTPS: пароль передаётся открытым текстом. Используйте длинный уникальный
-`ADMIN_PASSWORD`, не заходите в админку из публичного Wi-Fi.
+Какая версия сейчас на сервере: `http://<IP>:<порт>/health` → `{"status":"ok","version":"a1b2c3d"}`
+(IP и порт — вкладка **Ports**).
 
 ---
 
@@ -170,7 +162,7 @@ git push                 # через 1–3 минуты новая версия
 
 Вся база — один файл `data/bot.db`. Регулярно скачивайте копию:
 
-- Админка → **Резервная копия** — консистентный снимок «на ходу»;
+- в боте **💾 Бэкап** (или `/backup`) — консистентный снимок «на ходу» придёт файлом в чат;
 - или Files → `data/bot.db` → Download (лучше при остановленном сервере);
 - или вкладка **Backups**, если доступна на тарифе.
 
@@ -185,10 +177,10 @@ git push                 # через 1–3 минуты новая версия
 | `git fetch origin … не удался` в логе | То же; сервер продолжит работать на текущей версии |
 | Пуш есть, а сервер не обновился | Прогон CI красный (вкладка Actions)? Auto Update включён? `UPDATE_INTERVAL` > 0? |
 | `uv sync не удался — откат` | Битый/неактуальный `uv.lock` — `uv lock` локально и запушьте |
-| `ValidationError … bot_token / admin_password / secret_key` | Не создан `/.env` во вкладке Environment или не заполнены обязательные переменные |
+| `ValidationError … bot_token / teacher_ids` | Не создан `/.env` во вкладке Environment или не заполнены `BOT_TOKEN` / `TEACHER_IDS` |
 | `TelegramUnauthorizedError` | Неверный `BOT_TOKEN` |
 | `TelegramConflictError` | Этот же бот запущен где-то ещё (например, локально) — остановите вторую копию |
-| Админка не открывается | Порт в адресе = порт из вкладки Ports; в логе `Uvicorn running on …:<тот же порт>` |
+| На `/start` бот регистрирует вас как ученика | Ваш ID не в `TEACHER_IDS` (формат `[123456789]`); после правки `.env` — Restart |
 | `SyntaxError` / `cannot import name 'UTC'` | Docker image ниже Python 3.11 |
 | Нужно начать с чистого листа | Stop → удалить `.git` и `.venv` (не `data/` и `.env`!) → Start |
 

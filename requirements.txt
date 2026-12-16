@@ -29,8 +29,6 @@ asyncpg==0.32.0
     # via english-teacher-bot
 attrs==26.1.0
     # via aiohttp
-babel==2.19.0
-    # via sqladmin
 certifi==2026.11.20
     # via aiogram
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
@@ -55,19 +53,12 @@ idna==3.22
     # via
     #   anyio
     #   yarl
-itsdangerous==2.2.0
-    # via sqladmin
-jinja2==3.1.6
-    # via sqladmin
 magic-filter==1.0.12
     # via aiogram
 mako==1.4.3
     # via alembic
 markupsafe==3.0.4
-    # via
-    #   jinja2
-    #   mako
-    #   wtforms
+    # via mako
 multidict==7.3.0
     # via
     #   aiohttp
@@ -95,23 +86,14 @@ python-dotenv==1.2.4
     # via
     #   pydantic-settings
     #   uvicorn
-python-multipart==0.0.34
-    # via
-    #   english-teacher-bot
-    #   sqladmin
 pyyaml==6.0.5
     # via uvicorn
-sqladmin==0.34.0
-    # via english-teacher-bot
 sqlalchemy==2.1.10
     # via
     #   alembic
     #   english-teacher-bot
-    #   sqladmin
 starlette==1.10.0
-    # via
-    #   fastapi
-    #   sqladmin
+    # via fastapi
 typing-extensions==4.16.0
     # via
     #   aiogram
@@ -140,7 +122,5 @@ watchfiles==1.3.0
     # via uvicorn
 websockets==17.4
     # via uvicorn
-wtforms==3.2.2
-    # via sqladmin
 yarl==1.25.1
     # via aiohttp

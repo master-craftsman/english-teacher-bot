@@ -24,7 +24,8 @@ class Settings(BaseSettings):
     webhook_base_url: str | None = None
     webhook_path: str = "/webhook"
     webhook_secret: str | None = None
-    teacher_ids: list[int] = []
+    # Telegram ID учителей: им доступен кабинет в боте и приходят уведомления
+    teacher_ids: list[int]
 
     # --- База данных ---
     # SQLite:     sqlite+aiosqlite:///data/bot.db   (файл на диске, ничего настраивать не нужно)
@@ -32,17 +33,14 @@ class Settings(BaseSettings):
     # PostgreSQL: postgresql+asyncpg://user:pass@host:5432/dbname
     database_url: str = "sqlite+aiosqlite:///data/bot.db"
 
-    # --- HTTP-сервер ---
+    # --- HTTP-сервер (healthcheck и webhook) ---
     app_host: str = "0.0.0.0"
     # На Pterodactyl-хостингах (Wispbyte) порт выдаёт панель в SERVER_PORT — подхватываем его
     app_port: int = Field(8000, validation_alias=AliasChoices("APP_PORT", "SERVER_PORT", "PORT"))
     log_level: str = "INFO"
     run_migrations: bool = True  # применять миграции Alembic при старте
 
-    # --- Админ-кабинет ---
-    admin_username: str = "admin"
-    admin_password: str
-    secret_key: str
+    # --- Кабинет учителя (в боте) ---
     school_title: str = "English Teacher"
 
     # --- Оплата и рассылки ---
@@ -60,6 +58,8 @@ class Settings(BaseSettings):
         if is_file_sqlite and not Path(url.database).is_absolute():
             url = url.set(database=str(ROOT / url.database))
             self.database_url = url.render_as_string(hide_password=False)
+        if not self.teacher_ids:
+            raise ValueError("Укажите хотя бы один TEACHER_IDS — иначе кабинет учителя недоступен")
         if self.bot_mode == "webhook" and not self.webhook_secret:
             raise ValueError("Для BOT_MODE=webhook обязателен WEBHOOK_SECRET")
         if not self.webhook_path.startswith("/"):

@@ -4,10 +4,10 @@ import logging
 import subprocess
 from contextlib import asynccontextmanager
 
-from aiogram.types import Update
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import BotCommand, BotCommandScopeChat, Update
 from fastapi import FastAPI, Header, HTTPException, Request
 
-from app.admin import setup_admin
 from app.bot.loader import bot, dp
 from app.config import ROOT, settings
 
@@ -32,9 +32,25 @@ logging.basicConfig(level=settings.log_level.upper())
 log = logging.getLogger(__name__)
 
 
+async def setup_commands() -> None:
+    """Меню команд: ученикам — /start, учителям — ещё /menu, /cancel, /backup."""
+    try:
+        await bot.set_my_commands([BotCommand(command="start", description="Начать")])
+        teacher_commands = [
+            BotCommand(command="menu", description="Кабинет учителя"),
+            BotCommand(command="cancel", description="Отменить ввод"),
+            BotCommand(command="backup", description="Резервная копия базы"),
+        ]
+        for tid in settings.teacher_ids:
+            await bot.set_my_commands(teacher_commands, scope=BotCommandScopeChat(chat_id=tid))
+    except TelegramAPIError as e:  # не критично: учитель мог ещё не написать боту
+        log.warning("Не удалось установить меню команд: %s", e)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     polling_task: asyncio.Task | None = None
+    await setup_commands()
     if settings.bot_mode == "webhook":
         if settings.webhook_base_url:
             url = settings.webhook_base_url.rstrip("/") + settings.webhook_path
@@ -59,7 +75,6 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=settings.school_title, lifespan=lifespan)
-setup_admin(app)
 
 
 @app.post(settings.webhook_path, include_in_schema=False)

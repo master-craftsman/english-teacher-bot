@@ -51,12 +51,36 @@ async def notify_teachers_payment(bot: Bot, student: Student, payment: Payment) 
         await safe_send(bot, tid, text, reply_markup=teacher_payment_kb(payment.id))
 
 
-async def broadcast(bot: Bot, students: list[Student], text: str) -> tuple[int, int]:
+async def safe_copy(bot: Bot, chat_id: int, from_chat_id: int, message_id: int) -> bool:
+    for _ in range(2):
+        try:
+            await bot.copy_message(chat_id, from_chat_id, message_id)
+            return True
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after)
+        except TelegramAPIError as e:
+            log.warning("Не удалось скопировать сообщение %s: %s", chat_id, e)
+            return False
+    return False
+
+
+async def _for_each(students: list[Student], send) -> tuple[int, int]:
     sent = failed = 0
     for student in students:
-        if await safe_send(bot, student.tg_id, text):
+        if await send(student):
             sent += 1
         else:
             failed += 1
         await asyncio.sleep(settings.broadcast_delay_seconds)  # лимит Telegram ~30 сообщений/сек
     return sent, failed
+
+
+async def broadcast_copy(
+    bot: Bot, students: list[Student], from_chat_id: int, message_id: int
+) -> tuple[int, int]:
+    """Рассылка любого сообщения учителя (текст, фото, файл…) — без пометки «переслано»."""
+    return await _for_each(students, lambda s: safe_copy(bot, s.tg_id, from_chat_id, message_id))
+
+
+async def remind_all(bot: Bot, students: list[Student]) -> tuple[int, int]:
+    return await _for_each(students, lambda s: send_reminder(bot, s))

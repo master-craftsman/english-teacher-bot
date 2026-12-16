@@ -5,6 +5,9 @@ from app.models import PaymentStatus, StudentStatus
 from app.services.students import (
     approve_student,
     confirm_payment,
+    count_by_status,
+    parse_date,
+    parse_price,
     register_student,
     reject_payment,
     report_payment,
@@ -94,15 +97,49 @@ def test_default_database_is_sqlite(monkeypatch):
     assert Settings(_env_file=None).database_url.startswith("sqlite+aiosqlite")
 
 
-def test_settings_require_secrets(monkeypatch):
+def test_settings_require_token_and_teacher(monkeypatch):
     import pytest
     from pydantic import ValidationError
 
     from app.config import Settings
 
-    monkeypatch.delenv("ADMIN_PASSWORD")
+    monkeypatch.delenv("BOT_TOKEN")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+    monkeypatch.setenv("BOT_TOKEN", "1:x")
+    monkeypatch.setenv("TEACHER_IDS", "[]")
+    with pytest.raises(ValidationError, match="TEACHER_IDS"):
+        Settings(_env_file=None)
+
+
+def test_parse_price():
+    assert parse_price("6000") == 6000
+    assert parse_price("7 500 ₽") == 7500
+    assert parse_price("6000р") == 6000
+    assert parse_price("дорого") is None
+    assert parse_price("0") is None
+
+
+def test_parse_date():
+    today = date(2026, 12, 16)
+    assert parse_date("28.12.2026", today) == date(2026, 12, 28)
+    assert parse_date("28.12.26", today) == date(2026, 12, 28)
+    assert parse_date("28.12", today) == date(2026, 12, 28)
+    assert parse_date("2026-12-28", today) == date(2026, 12, 28)
+    assert parse_date("29.02", date(2028, 1, 1)) == date(2028, 2, 29)
+    assert parse_date("31.02", today) is None
+    assert parse_date("завтра", today) is None
+
+
+async def test_count_by_status(session):
+    a, _ = await register_student(session, 1, None, "A")
+    await register_student(session, 2, None, "B")
+    approve_student(a)
+    await session.flush()
+    counts = await count_by_status(session)
+    assert counts[StudentStatus.active] == 1
+    assert counts[StudentStatus.pending] == 1
+    assert counts[StudentStatus.blocked] == 0
 
 
 def test_relative_sqlite_path_is_anchored_to_project_root(monkeypatch):
