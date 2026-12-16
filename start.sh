@@ -35,6 +35,7 @@ main() {
   trap shutdown INT TERM
 
   ensure_uv || exit 1
+  clean_pip_cache
   if auto_update_on && fetch_new; then
     deploy "$NEW_SHA" # при старте: обновить код, если uv sync не удался — откатиться
   else
@@ -100,12 +101,28 @@ ensure_uv() {
     return 0
   fi
   log "Устанавливаю uv $UV_VERSION"
-  "$PYTHON" -m pip install --quiet --disable-pip-version-check --prefix "$ROOT/.local" "uv==$UV_VERSION"
+  "$PYTHON" -m pip install --quiet --disable-pip-version-check --no-cache-dir \
+    --prefix "$ROOT/.local" "uv==$UV_VERSION"
+}
+
+# Кэш pip от прежних установок (до --no-cache-dir) — ~20 МБ, не нужен
+clean_pip_cache() {
+  rm -rf "${HOME:-$ROOT}/.cache/pip" "$ROOT/.cache/pip"
+}
+
+# Драйвер БД ставим, только если он нужен: SQLite есть всегда
+db_extras() {
+  local url="${DATABASE_URL:-$(env_file_var DATABASE_URL sqlite)}"
+  case "$url" in
+    mysql*) echo "--extra mysql" ;;
+    postgres*) echo "--extra postgres" ;;
+  esac
 }
 
 sync_deps() {
   log "uv sync"
-  "$UV" sync --frozen --no-dev --no-install-project --python "$PYTHON"
+  # shellcheck disable=SC2046
+  "$UV" sync --frozen --no-dev --no-install-project --python "$PYTHON" $(db_extras)
 }
 
 start_app() {

@@ -6,16 +6,18 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.32",
+    "uvicorn>=0.32",  # без [standard]: reload/websockets/uvloop боту не нужны
     "sqlalchemy[asyncio]>=2.0.36",
-    "asyncpg>=0.30",
     "aiosqlite>=0.20",
-    "aiomysql>=0.2",
-    "cryptography>=43",  # нужен aiomysql для авторизации MySQL 8
     "alembic>=1.14",
     "aiogram>=3.15",
     "pydantic-settings>=2.6",
 ]
+
+[project.optional-dependencies]
+# Драйверы других БД ставятся только если нужны (start.sh выбирает по DATABASE_URL)
+mysql = ["aiomysql>=0.2", "cryptography>=43"]  # cryptography — для авторизации MySQL 8
+postgres = ["asyncpg>=0.30"]
 
 [dependency-groups]
 dev = [
