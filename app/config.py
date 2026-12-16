@@ -4,14 +4,19 @@
 Полный список с описанием — в .env.example.
 """
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+# Корень проекта: .env и относительный путь SQLite считаются от него, а не от текущей папки
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
 
     # --- Telegram ---
     bot_token: str
@@ -48,6 +53,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _finalize(self) -> "Settings":
+        url = make_url(self.database_url)
+        is_file_sqlite = (
+            url.get_backend_name() == "sqlite" and url.database and url.database != ":memory:"
+        )
+        if is_file_sqlite and not Path(url.database).is_absolute():
+            url = url.set(database=str(ROOT / url.database))
+            self.database_url = url.render_as_string(hide_password=False)
         if self.bot_mode == "webhook" and not self.webhook_secret:
             raise ValueError("Для BOT_MODE=webhook обязателен WEBHOOK_SECRET")
         if not self.webhook_path.startswith("/"):

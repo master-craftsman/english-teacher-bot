@@ -103,3 +103,10 @@ def test_settings_require_secrets(monkeypatch):
     monkeypatch.delenv("ADMIN_PASSWORD")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_relative_sqlite_path_is_anchored_to_project_root(monkeypatch):
+    from app.config import ROOT, Settings
+
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///data/bot.db")
+    assert Settings(_env_file=None).database_url == f"sqlite+aiosqlite:///{ROOT / 'data/bot.db'}"

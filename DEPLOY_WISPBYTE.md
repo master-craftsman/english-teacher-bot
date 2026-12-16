@@ -8,30 +8,70 @@
 | Нет баз данных на Free | **SQLite** — файл `data/bot.db` на диске сервера (по умолчанию, настраивать ничего не нужно) |
 | Нет HTTPS/домена | Бот работает в режиме **polling** — входящий HTTPS не нужен |
 | Один порт | Админка и бот — один процесс; порт берётся из `SERVER_PORT`, который выдаёт панель |
-| Нет Docker | Запуск `python main.py`, зависимости из `requirements.txt`, миграции применяются при старте |
+| Своего Docker нет | Панель запускает `main.py` и ставит `requirements.txt`; миграции применяются при старте |
 | 512 МБ RAM | Один процесс без воркеров; в простое ~30–100 МБ |
 
-> Точные названия полей в панели могут немного отличаться — Wispbyte построен на Pterodactyl,
-> ориентируйтесь на смысл.
+Панель сервера при каждом старте сама выполняет:
 
-## 1. Подготовить архив
+```
+pip install -U --prefix .local -r requirements.txt
+/usr/local/bin/python /home/container/main.py
+```
+
+То есть зависимости ставятся автоматически, достаточно чтобы `main.py` и `requirements.txt`
+лежали в корне сервера (`/home/container`).
+
+## 1. Startup
+
+Вкладка **Startup** — почти всё уже как надо:
+
+| Поле | Значение |
+|---|---|
+| Docker image | **Python 3.11** (`ghcr.io/parkervcp/yolks:python_3.11`) или новее |
+| Packages | оставить пустым — всё есть в `requirements.txt` |
+| App py file (`PY_FILE`) | `main.py` |
+| Requirements file (`REQUIREMENTS_FILE`) | `requirements.txt` |
+| User Uploaded Files | `1`, если заливаете файлы архивом (способ А); `0` — если через Git (способ Б) |
+| Остальные Git-поля | только для способа Б |
+
+## 2. Залить код
+
+### Способ А — архивом (проще для начала)
 
 ```bash
 ./scripts/make_wispbyte_zip.sh      # → dist/english-teacher-bot.zip
 ```
 
-Архив собирается из последнего коммита, поэтому `.env` и локальная база в него не попадают.
-
-## 2. Загрузить файлы
-
-1. Панель → **Files** → **Upload** → `english-teacher-bot.zip`.
-2. Правый клик по архиву → **Unarchive**. Файлы (`main.py`, `app/`, `requirements.txt`, …)
-   должны лежать **в корне**, не во вложенной папке. Если оказались в папке — перенесите (Move) в `/`.
+1. **Files** → **Upload** → `english-teacher-bot.zip`.
+2. Правый клик по архиву → **Unarchive**. `main.py`, `app/`, `requirements.txt` должны оказаться
+   **в корне**, а не во вложенной папке.
 3. Архив можно удалить.
 
-## 3. Создать `.env`
+Обновление: Stop → залить новый архив и распаковать поверх → Start.
 
-Files → **New File** → имя `.env`, вставьте и заполните:
+### Способ Б — из GitHub с автообновлением
+
+Удобно: `git push` → перезапуск сервера → новая версия.
+
+1. Залейте репозиторий на GitHub (можно приватный).
+2. Создайте токен: GitHub → Settings → Developer settings → **Fine-grained token**
+   с доступом *Contents: Read-only* только к этому репозиторию.
+3. В **Startup**:
+   - Git Repo Address (`GIT_ADDRESS`) — `https://github.com/<вы>/english-teacher-bot`
+   - Git Branch (`BRANCH`) — `main` (или пусто)
+   - Git Username (`USERNAME`) — ваш логин GitHub
+   - Git Access Token (`ACCESS_TOKEN`) — токен из п.2
+   - User Uploaded Files — `0`
+   - Auto Update — включить (при каждом старте делается `git pull`)
+4. Код клонируется при **установке** сервера: Settings → **Reinstall Server**
+   (на пустом сервере). Перед переустановкой уже работающего сервера скачайте `data/bot.db`.
+
+`.env` и `data/` в git не попадают, поэтому `git pull` их не трогает.
+
+## 3. Переменные окружения
+
+Вкладка **Environment** → **Environment file** `/.env` → **Create it** (или **Paste a .env**)
+и вставьте, заполнив своими значениями:
 
 ```env
 BOT_TOKEN=123456:ваш-токен-от-BotFather
@@ -50,26 +90,15 @@ PAYMENT_PERIOD_DAYS=28
 PAYMENT_DEADLINE_HOURS=24
 ```
 
-`APP_PORT` **не задавайте** — порт подставится из панели автоматически.
-Полный список переменных с пояснениями — в [`.env.example`](.env.example).
-
+- `APP_PORT` **не задавайте** — порт подставится из вкладки **Ports** автоматически (`SERVER_PORT`).
 - Свой Telegram ID — у [@userinfobot](https://t.me/userinfobot).
 - `SECRET_KEY` — например, `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- Полный список переменных — в [`.env.example`](.env.example).
+- Изменения `.env` применяются при следующем старте сервера.
 
-## 4. Startup
+## 4. Запуск
 
-Вкладка **Startup**:
-
-- **Docker Image / версия Python** — 3.11 или новее (лучше 3.12).
-- **Main file / App py file** (`PY_FILE`) — `main.py`.
-- **Requirements file** (`REQUIREMENTS_FILE`) — `requirements.txt`.
-- Если есть переключатель установки зависимостей для загруженных файлов
-  (например, **User Uploaded Files** / `USER_UPLOAD`) — включите (`1`/`true`),
-  иначе `requirements.txt` может не устанавливаться.
-
-## 5. Запуск
-
-**Console → Start**. При первом запуске ставятся зависимости (1–3 минуты), затем в логе:
+**Console → Start**. Первый старт — 1–3 минуты (pip ставит зависимости), дальше быстрее. В логе:
 
 ```
 Running upgrade  -> 0001, initial: students, payments, broadcasts
@@ -79,9 +108,9 @@ Uvicorn running on http://0.0.0.0:<порт>
 
 Проверьте: напишите боту `/start` — вам (учителю) придёт уведомление о новом ученике.
 
-## 6. Админ-кабинет
+## 5. Админ-кабинет
 
-Адрес сервера и порт — вкладка **Network** (или «Address» на главной странице сервера):
+IP и порт — вкладка **Ports** (или адрес на главной странице сервера):
 
 ```
 http://<IP>:<порт>/admin
@@ -92,10 +121,10 @@ http://<IP>:<порт>/admin
 
 ## Обновление
 
-1. Соберите новый архив (`./scripts/make_wispbyte_zip.sh`).
-2. **Stop** → загрузите и распакуйте поверх (подтвердите замену файлов).
-   **Не удаляйте папку `data/` и `.env`** — там база и настройки.
-3. **Start**. Новые миграции применятся сами.
+- **Архивом:** Stop → залить и распаковать новый архив поверх → Start.
+- **Через Git:** `git push` → Restart (с включённым Auto Update).
+
+**Не удаляйте `data/` и `.env`** — там база и настройки. Новые миграции применятся сами.
 
 ## Резервные копии
 
@@ -103,7 +132,8 @@ http://<IP>:<порт>/admin
 
 - Админка → **Резервная копия** — скачает консистентный снимок базы на ходу;
 - или Files → `data/bot.db` → Download (лучше при остановленном сервере);
-- или вкладка **Backups**, если она доступна на тарифе.
+- или вкладка **Backups**, если она доступна на тарифе;
+- во вкладке **Schedules** можно настроить, например, ежесуточный Restart.
 
 Восстановление: Stop → загрузите файл как `data/bot.db` → Start.
 
@@ -111,12 +141,13 @@ http://<IP>:<порт>/admin
 
 | Симптом | Что проверить |
 |---|---|
-| `ModuleNotFoundError` | Зависимости не установились: Startup → requirements file = `requirements.txt`, включена установка для загруженных файлов; перезапустите |
-| `ValidationError … bot_token / admin_password / secret_key` | Нет `.env` в корне или не заполнены обязательные переменные |
+| `ModuleNotFoundError` | `requirements.txt` не в корне сервера или Requirements file ≠ `requirements.txt`; посмотрите в консоли вывод pip при старте |
+| `ValidationError … bot_token / admin_password / secret_key` | Не создан `/.env` во вкладке Environment или не заполнены обязательные переменные |
 | `TelegramUnauthorizedError` | Неверный `BOT_TOKEN` |
 | `TelegramConflictError` | Этот же бот запущен где-то ещё (например, локально) — остановите вторую копию |
-| Админка не открывается | Порт в адресе должен совпадать с вкладкой Network; в логе — `Uvicorn running on …:<тот же порт>` |
-| `SyntaxError` / `ImportError: cannot import name 'UTC'` | Версия Python ниже 3.11 — смените Docker Image |
+| Админка не открывается | Порт в адресе должен совпадать с вкладкой Ports; в логе — `Uvicorn running on …:<тот же порт>` |
+| `SyntaxError` / `ImportError: cannot import name 'UTC'` | Docker image ниже Python 3.11 — смените в Startup |
+| `main.py: No such file` | Файлы распаковались во вложенную папку — перенесите в корень |
 
 ## Когда вырастете из Free
 
