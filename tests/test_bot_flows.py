@@ -258,3 +258,19 @@ async def test_parallel_paid_taps_create_one_payment(bot, session):
     await asyncio.gather(*(feed(bot, u) for u in taps))
     assert await session.scalar(select(func.count()).select_from(Payment)) == 1
     assert sum("отметил(а) оплату" in t for t in texts_to(bot, TEACHER_ID)) == 1
+
+
+async def test_review_not_marked_when_teacher_unreachable(bot, session, monkeypatch):
+    from app.services import review
+
+    session.add(Student(tg_id=STUDENT, full_name="Anna", status=StudentStatus.active, price=6000,
+                        next_payment_date=date(2026, 12, 17)))  # fmt: skip
+    await session.commit()
+
+    async def fail(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(review, "safe_send", fail)
+    assert await review.run_review(bot, date(2026, 12, 17)) == 0
+    monkeypatch.undo()
+    assert await review.run_review(bot, date(2026, 12, 17)) == 1  # на следующей попытке дойдёт

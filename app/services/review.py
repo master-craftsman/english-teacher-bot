@@ -30,17 +30,21 @@ async def run_review(bot: Bot, today: date | None = None) -> int:
         students = await students_for_review(session, today, settings.review_days_before)
         if not students:
             return 0
+        delivered: set[int] = set()  # ученики, которые дошли хотя бы до одного учителя
         for tid in settings.teacher_ids:
-            await safe_send(bot, tid, texts.review_header(len(students)))
+            if not await safe_send(bot, tid, texts.review_header(len(students))):
+                continue
             for student in students:
-                await safe_send(
-                    bot, tid, texts.review_item(student, today), reply_markup=review_kb(student)
-                )
+                item = texts.review_item(student, today)
+                if await safe_send(bot, tid, item, reply_markup=review_kb(student)):
+                    delivered.add(student.id)
+        # Помечаем только доставленных: иначе при сбое учитель потерял бы ревью за этот день
         for student in students:
-            student.review_sent_for = student.next_payment_date
+            if student.id in delivered:
+                student.review_sent_for = student.next_payment_date
         await session.commit()
-    log.info("Ревью отправлено: %d учеников", len(students))
-    return len(students)
+    log.info("Ревью: %d из %d учеников доставлено учителю", len(delivered), len(students))
+    return len(delivered)
 
 
 def seconds_until_next_run(now: datetime) -> float:
