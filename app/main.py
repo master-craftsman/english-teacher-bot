@@ -4,6 +4,7 @@ import logging
 import subprocess
 from contextlib import asynccontextmanager
 
+from aiogram import Bot, Dispatcher
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BotCommand, BotCommandScopeChat, Update
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -47,6 +48,29 @@ async def setup_commands() -> None:
         log.warning("Не удалось установить меню команд: %s", e)
 
 
+def start_polling(bot: Bot, dispatcher: Dispatcher) -> asyncio.Task:
+    """Polling в фоне. На остановке aiogram дождётся обработчиков, которые ещё выполняются
+    (до SHUTDOWN_TIMEOUT_SECONDS), и только потом закроет соединение с Telegram."""
+    return asyncio.create_task(
+        dispatcher.start_polling(
+            bot,
+            handle_signals=False,
+            close_bot_session=False,  # закрываем сами в stop_polling — после обработчиков
+            tasks_shutdown_timeout=settings.shutdown_timeout_seconds,
+        )
+    )
+
+
+async def stop_polling(bot: Bot, dispatcher: Dispatcher, task: asyncio.Task) -> None:
+    with contextlib.suppress(RuntimeError):  # polling уже остановлен
+        await dispatcher.stop_polling()  # ждёт завершения polling и текущих обработчиков
+    if not task.done():
+        task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    await bot.session.close()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     polling_task: asyncio.Task | None = None
@@ -60,18 +84,15 @@ async def lifespan(_: FastAPI):
             log.warning("BOT_MODE=webhook, но WEBHOOK_BASE_URL не задан — webhook не установлен")
     else:
         await bot.delete_webhook()
-        polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+        polling_task = start_polling(bot, dp)
         log.info("Бот запущен в режиме polling, версия %s", VERSION)
 
     yield
 
     if polling_task:
-        with contextlib.suppress(RuntimeError):
-            await dp.stop_polling()
-        polling_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await polling_task
-    await bot.session.close()
+        await stop_polling(bot, dp, polling_task)
+    else:
+        await bot.session.close()
 
 
 app = FastAPI(title=settings.school_title, lifespan=lifespan)

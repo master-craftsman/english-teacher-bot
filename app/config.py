@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     app_port: int = Field(8000, validation_alias=AliasChoices("APP_PORT", "SERVER_PORT", "PORT"))
     log_level: str = "INFO"
     run_migrations: bool = True  # применять миграции Alembic при старте
+    # Сколько ждать незавершённые обработчики при остановке/перезапуске.
+    # Должно быть меньше 30 с — столько start.sh ждёт приложение перед принудительной остановкой.
+    shutdown_timeout_seconds: float = 20
 
     # --- Кабинет учителя (в боте) ---
     school_title: str = "English Teacher"

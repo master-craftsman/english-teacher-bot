@@ -5,8 +5,8 @@ from datetime import datetime
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import CopyMessage, TelegramMethod
-from aiogram.types import Chat, Message, MessageId, Update
+from aiogram.methods import CopyMessage, GetMe, TelegramMethod
+from aiogram.types import Chat, Message, MessageId, Update, User
 
 _ids = itertools.count(1)
 
@@ -18,6 +18,8 @@ class FakeSession(BaseSession):
 
     async def make_request(self, bot, method, timeout=None):
         self.requests.append(method)
+        if isinstance(method, GetMe):
+            return User(id=42, is_bot=True, first_name="Bot", username="test_bot")
         result_type = method.__returning__
         if result_type is Message or "Message" in str(result_type):
             if isinstance(method, CopyMessage):
