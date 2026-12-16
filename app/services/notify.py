@@ -1,0 +1,62 @@
+"""Отправка сообщений в Telegram. Ошибки (ученик заблокировал бота и т.п.) не роняют админку."""
+
+import asyncio
+import logging
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
+
+from app import texts
+from app.bot.keyboards import main_kb, paid_kb, teacher_payment_kb, teacher_student_kb
+from app.config import settings
+from app.models import Payment, Student
+
+log = logging.getLogger(__name__)
+
+
+async def safe_send(bot: Bot, chat_id: int, text: str, **kwargs) -> bool:
+    for _ in range(2):
+        try:
+            await bot.send_message(chat_id, text, **kwargs)
+            return True
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after)
+        except TelegramAPIError as e:
+            log.warning("Не удалось отправить сообщение %s: %s", chat_id, e)
+            return False
+    return False
+
+
+async def notify_approved(bot: Bot, student: Student) -> bool:
+    return await safe_send(bot, student.tg_id, texts.APPROVED, reply_markup=main_kb())
+
+
+async def send_reminder(bot: Bot, student: Student) -> bool:
+    return await safe_send(bot, student.tg_id, texts.REMINDER, reply_markup=paid_kb())
+
+
+async def notify_payment_confirmed(bot: Bot, student: Student) -> bool:
+    return await safe_send(bot, student.tg_id, texts.payment_confirmed(student.next_payment_date))
+
+
+async def notify_teachers_new_student(bot: Bot, student: Student) -> None:
+    text = texts.teacher_new_student(student.full_name, student.username)
+    for tid in settings.teacher_ids:
+        await safe_send(bot, tid, text, reply_markup=teacher_student_kb(student.id))
+
+
+async def notify_teachers_payment(bot: Bot, student: Student, payment: Payment) -> None:
+    text = texts.teacher_payment(student.full_name, student.username, payment.amount)
+    for tid in settings.teacher_ids:
+        await safe_send(bot, tid, text, reply_markup=teacher_payment_kb(payment.id))
+
+
+async def broadcast(bot: Bot, students: list[Student], text: str) -> tuple[int, int]:
+    sent = failed = 0
+    for student in students:
+        if await safe_send(bot, student.tg_id, text):
+            sent += 1
+        else:
+            failed += 1
+        await asyncio.sleep(0.05)  # лимит Telegram ~30 сообщений/сек
+    return sent, failed
